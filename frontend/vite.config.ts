@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   base: "/PillScheduler/",
   build: {
-    outDir: ".vite-dist",
-    emptyOutDir: true,
-  },
+    outDir: "../docs",
+    emptyOutDir: true
+  }
 });
