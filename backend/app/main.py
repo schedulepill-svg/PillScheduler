@@ -29,7 +29,6 @@ def me(user: dict = Depends(get_current_user)):
     return {
         "telegram_id": uid,
         "first_name": user.get("first_name", ""),
-        "is_admin": uid == settings.admin_telegram_id,
     }
 
 
@@ -38,7 +37,12 @@ def list_contacts(user: dict = Depends(get_current_user)):
     uid = int(user["id"])
     with get_conn() as conn:
         rows = conn.execute(
-            "select id, display_name, recipient_telegram_id from public.contacts where owner_telegram_id = %s order by display_name",
+            """
+            select id, display_name, recipient_telegram_id
+            from public.contacts
+            where owner_telegram_id = %s
+            order by display_name
+            """,
             (uid,),
         ).fetchall()
     return {"contacts": rows}
