@@ -15,7 +15,14 @@ async def send_telegram_message(
     }
     if web_app_url:
         payload["reply_markup"] = {
-            "inline_keyboard": [[{"text": button_text, "web_app": {"url": web_app_url}}]]
+            "inline_keyboard": [
+                [
+                    {
+                        "text": button_text,
+                        "web_app": {"url": web_app_url},
+                    }
+                ]
+            ]
         }
 
     async with httpx.AsyncClient(timeout=15.0) as client:

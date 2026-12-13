@@ -2,27 +2,27 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 
-class BranchIn(BaseModel):
+class ContactCreateIn(BaseModel):
+    display_name: str = Field(min_length=1, max_length=120)
+    recipient_telegram_id: int = Field(gt=0)
+
+
+class BranchDraftIn(BaseModel):
     branch_key: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=120)
     min_value: float | None = None
     max_value: float | None = None
-    user_reply: str = Field(min_length=1, max_length=1000)
-    report_note: str = Field(min_length=1, max_length=1000)
-
-
-class ContactCreateIn(BaseModel):
-    display_name: str = Field(min_length=1, max_length=100)
-    recipient_telegram_id: int
+    user_reply: str = ""
+    report_note: str = ""
 
 
 class ReminderCreateIn(BaseModel):
-    recipient_telegram_id: int
-    recipient_name: str = Field(min_length=1, max_length=100)
-    title: str = Field(min_length=1, max_length=500)
+    recipient_telegram_id: int = Field(gt=0)
+    recipient_name: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=250)
     deadline_at: datetime
     allow_manual_number: bool = False
-    branches: list[BranchIn] = Field(min_length=1, max_length=10)
+    branches: list[BranchDraftIn] = Field(default_factory=list)
 
 
 class ReminderRespondIn(BaseModel):

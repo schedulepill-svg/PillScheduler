@@ -7,7 +7,7 @@ from app.models import ContactCreateIn, ReminderCreateIn, ReminderRespondIn
 from app.notifier import send_telegram_message
 from app.telegram_auth import get_current_user
 
-app = FastAPI(title="TG Reminders API")
+app = FastAPI(title="PillScheduler API")
 
 app.add_middleware(
     CORSMiddleware,
