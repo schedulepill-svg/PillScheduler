@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: pill-scheduler-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+
+  - type: web
+    name: pill-scheduler-web
+    runtime: static
+    rootDir: docs
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        sync: false
+
+  - type: cron
+    name: pill-scheduler-cron
+    runtime: python
+    rootDir: backend
+    schedule: "* * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -c "import os, httpx; httpx.post(os.environ['BACKEND_URL'] + '/api/cron/check-deadlines', headers={'X-Cron-Secret': os.environ['CRON_SECRET']}, timeout=15).raise_for_status()"
+    envVars:
+      - key: BACKEND_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false
