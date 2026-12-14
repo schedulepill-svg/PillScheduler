@@ -5,8 +5,9 @@ import hashlib
 import hmac
 import json
 import os
+import ssl
 from typing import Literal
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -22,17 +23,30 @@ def _build_async_database_url() -> str:
     raw = os.getenv("DATABASE_URL", "").strip()
     if not raw:
         raise RuntimeError("DATABASE_URL is not set")
+
     if raw.startswith("postgres://"):
-        return "postgresql+asyncpg://" + raw[len("postgres://") :]
-    if raw.startswith("postgresql://"):
-        return "postgresql+asyncpg://" + raw[len("postgresql://") :]
-    return raw
+        raw = "postgresql+asyncpg://" + raw[len("postgres://") :]
+    elif raw.startswith("postgresql://"):
+        raw = "postgresql+asyncpg://" + raw[len("postgresql://") :]
+
+    parts = urlsplit(raw)
+    filtered_query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k.lower() not in {"sslmode", "channel_binding"}
+    ]
+    new_query = urlencode(filtered_query)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
 
 
 def _engine_connect_args() -> dict[str, object]:
+    args: dict[str, object] = {}
     if os.getenv("DB_DISABLE_STATEMENT_CACHE", "").strip() == "1":
-        return {"statement_cache_size": 0}
-    return {}
+        args["statement_cache_size"] = 0
+    if os.getenv("DB_SSL", "1").strip() == "1":
+        ctx = ssl.create_default_context()
+        args["ssl"] = ctx
+    return args
 
 
 engine = create_async_engine(
