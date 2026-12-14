@@ -3,20 +3,35 @@ import type { BranchDraft, Contact, Reminder } from "../types";
 import { styles } from "../styles";
 import { formatDateTime } from "../utils";
 
-type RuleOperator = "gt" | "gte" | "lt" | "lte" | "eq";
+type Op = "gt" | "gte" | "lt" | "lte" | "eq";
+type Combinator = "AND" | "OR";
 
-interface ScenarioRule {
+interface MetricDef {
   id: string;
-  op: RuleOperator;
-  threshold: string;
-  actionText: string;
-  nextStepIndex: number | null; // null = завершить после этого шага, число = индекс шага в steps
+  name: string;
 }
 
-interface ScenarioStep {
+interface ConditionItem {
   id: string;
-  prompt: string;
-  rules: ScenarioRule[];
+  metricId: string;
+  op: Op;
+  value: string;
+}
+
+interface RuleRow {
+  id: string;
+  combinator: Combinator;
+  conditions: ConditionItem[];
+  reply: string;
+  nextStepIndex: number | null;
+}
+
+interface StepBlock {
+  id: string;
+  title: string;
+  metrics: MetricDef[];
+  rules: RuleRow[];
+  fallbackReply: string;
 }
 
 interface OwnerTabProps {
@@ -42,56 +57,90 @@ interface OwnerTabProps {
   onCreateReminder: (e: React.FormEvent) => void;
 }
 
-const OP_LABELS: Record<RuleOperator, string> = {
-  gt: "Если >",
-  gte: "Если >=",
-  lt: "Если <",
-  lte: "Если <=",
-  eq: "Если =",
+const OP_SYMBOL: Record<Op, string> = {
+  gt: ">",
+  gte: ">=",
+  lt: "<",
+  lte: "<=",
+  eq: "=",
 };
 
-function makeInitialSteps(): ScenarioStep[] {
+function createDefaultSteps(): StepBlock[] {
   return [
     {
       id: "step_1",
-      prompt: "Введите давление",
+      title: "Замер и проверка",
+      metrics: [
+        { id: "m_bp", name: "давление" },
+        { id: "m_temp", name: "температура" },
+      ],
       rules: [
         {
-          id: "rule_1",
-          op: "gt",
-          threshold: "90",
-          actionText: "Выпей таблетку Х",
+          id: "r_1",
+          combinator: "AND",
+          conditions: [
+            { id: "c_1", metricId: "m_bp", op: "gt", value: "90" },
+            { id: "c_2", metricId: "m_temp", op: "gt", value: "37" },
+            { id: "c_3", metricId: "m_temp", op: "lt", value: "39" },
+          ],
+          reply: "Выпей таблетку Х",
           nextStepIndex: null,
         },
         {
-          id: "rule_2",
-          op: "lte",
-          threshold: "90",
-          actionText: "Выпей таблетку У",
+          id: "r_2",
+          combinator: "AND",
+          conditions: [{ id: "c_4", metricId: "m_bp", op: "lte", value: "90" }],
+          reply: "Выпей таблетку У",
           nextStepIndex: null,
         },
       ],
+      fallbackReply: "Уточните состояние и при необходимости свяжитесь с врачом",
     },
   ];
 }
 
-function ruleToMinMax(op: RuleOperator, rawVal: string): { min_value: string; max_value: string } {
-  const num = Number(rawVal);
-  if (rawVal.trim() === "" || !Number.isFinite(num)) {
-    return { min_value: "", max_value: "" };
+function summarizeConditions(
+  step: StepBlock,
+  rule: RuleRow
+): { expr: string; minVal: string; maxVal: string } {
+  const metricMap = new Map(step.metrics.map((m) => [m.id, m.name.trim() || "значение"]));
+  const parts: string[] = [];
+  let minBound: number | null = null;
+  let maxBound: number | null = null;
+
+  for (const c of rule.conditions) {
+    const raw = c.value.trim();
+    const num = Number(raw);
+    const hasNum = raw !== "" && Number.isFinite(num);
+    const metricName = metricMap.get(c.metricId) ?? "значение";
+    const sym = OP_SYMBOL[c.op];
+
+    parts.push(`${metricName} ${sym} ${raw || "?"}`);
+
+    if (hasNum) {
+      if (c.op === "gt") {
+        const v = num + 0.0001;
+        minBound = minBound === null ? v : Math.max(minBound, v);
+      } else if (c.op === "gte") {
+        minBound = minBound === null ? num : Math.max(minBound, num);
+      } else if (c.op === "lt") {
+        const v = num - 0.0001;
+        maxBound = maxBound === null ? v : Math.min(maxBound, v);
+      } else if (c.op === "lte") {
+        maxBound = maxBound === null ? num : Math.min(maxBound, num);
+      } else if (c.op === "eq") {
+        minBound = minBound === null ? num : Math.max(minBound, num);
+        maxBound = maxBound === null ? num : Math.min(maxBound, num);
+      }
+    }
   }
-  switch (op) {
-    case "gt":
-      return { min_value: String(num + 0.0001), max_value: "" };
-    case "gte":
-      return { min_value: String(num), max_value: "" };
-    case "lt":
-      return { min_value: "", max_value: String(num - 0.0001) };
-    case "lte":
-      return { min_value: "", max_value: String(num) };
-    case "eq":
-      return { min_value: String(num), max_value: String(num) };
-  }
+
+  const joiner = rule.combinator === "AND" ? " И " : " ИЛИ ";
+  return {
+    expr: parts.join(joiner),
+    minVal: minBound !== null ? String(minBound) : "",
+    maxVal: maxBound !== null ? String(maxBound) : "",
+  };
 }
 
 export function OwnerTab({
@@ -116,160 +165,247 @@ export function OwnerTab({
   onRemoveBranchDraft,
   onCreateReminder,
 }: OwnerTabProps) {
-  const [steps, setSteps] = useState<ScenarioStep[]>(makeInitialSteps);
+  const [steps, setSteps] = useState<StepBlock[]>(createDefaultSteps);
 
-  // Синхронизируем конструктор шагов с branchesDraft, чтобы onCreateReminder получил готовые ветки
-  const syncStepsToDrafts = (nextSteps: ScenarioStep[]) => {
+  const commitSteps = (nextSteps: StepBlock[]) => {
     setSteps(nextSteps);
 
-    const flatRules: Array<{
-      stepIdx: number;
-      prompt: string;
-      rule: ScenarioRule;
+    const compiled: Array<{
+      key: string;
+      label: string;
+      minVal: string;
+      maxVal: string;
+      reply: string;
+      note: string;
+      hasNumber: boolean;
     }> = [];
 
-    nextSteps.forEach((step, stepIdx) => {
-      step.rules.forEach((rule) => {
-        flatRules.push({ stepIdx, prompt: step.prompt, rule });
+    nextSteps.forEach((step, sIdx) => {
+      step.rules.forEach((rule, rIdx) => {
+        const { expr, minVal, maxVal } = summarizeConditions(step, rule);
+        const nextTag = rule.nextStepIndex !== null ? ` -> Шаг #${rule.nextStepIndex + 1}` : "";
+        const replyText = rule.reply.trim() || "Принято";
+        const hasNumber = rule.conditions.some((c) => c.value.trim() !== "");
+
+        compiled.push({
+          key: `s${sIdx + 1}_r${rIdx + 1}`,
+          label: `Шаг #${sIdx + 1}: если ${expr || "условие"} -> ${replyText}${nextTag}`,
+          minVal,
+          maxVal,
+          reply: replyText,
+          note: `[Шаг #${sIdx + 1}] ${expr} => ${replyText}${nextTag}`,
+          hasNumber,
+        });
       });
+
+      if (step.fallbackReply.trim()) {
+        compiled.push({
+          key: `s${sIdx + 1}_fallback`,
+          label: `Шаг #${sIdx + 1}: иначе -> ${step.fallbackReply.trim()}`,
+          minVal: "",
+          maxVal: "",
+          reply: step.fallbackReply.trim(),
+          note: `[Шаг #${sIdx + 1}] Иначе => ${step.fallbackReply.trim()}`,
+          hasNumber: false,
+        });
+      }
     });
 
-    const targetCount = Math.max(1, flatRules.length);
-
-    // Подгоняем длину branchesDraft под количество правил
-    while (branchesDraft.length < targetCount) {
+    const needed = Math.max(1, compiled.length);
+    while (branchesDraft.length < needed) {
       onAddBranchDraft();
     }
-    if (branchesDraft.length > targetCount) {
-      for (let i = branchesDraft.length - 1; i >= targetCount; i--) {
+    if (branchesDraft.length > needed) {
+      for (let i = branchesDraft.length - 1; i >= needed; i--) {
         onRemoveBranchDraft(i);
       }
     }
 
-    flatRules.forEach(({ stepIdx, prompt, rule }, idx) => {
-      const bounds = ruleToMinMax(rule.op, rule.threshold);
-      const condLabel =
-        rule.threshold.trim() !== "" ? `${OP_LABELS[rule.op]} ${rule.threshold.trim()}` : OP_LABELS[rule.op];
-      const nextHint =
-        rule.nextStepIndex !== null ? ` -> далее шаг #${rule.nextStepIndex + 1}` : "";
-      const actionPart = rule.actionText.trim() || "Действие";
-      const labelText = `[Шаг #${stepIdx + 1}] ${condLabel}: ${actionPart}${nextHint}`;
-      const noteText = prompt.trim()
-        ? `${prompt.trim()} (${condLabel}) -> ${actionPart}${nextHint}`
-        : `${condLabel} -> ${actionPart}${nextHint}`;
-
-      onUpdateBranchDraft(idx, "branch_key", `step_${stepIdx + 1}_rule_${idx + 1}`);
-      onUpdateBranchDraft(idx, "label", labelText);
-      onUpdateBranchDraft(idx, "min_value", bounds.min_value);
-      onUpdateBranchDraft(idx, "max_value", bounds.max_value);
-      onUpdateBranchDraft(idx, "user_reply", rule.actionText.trim() || "Принято.");
-      onUpdateBranchDraft(idx, "report_note", noteText);
+    compiled.forEach((item, idx) => {
+      onUpdateBranchDraft(idx, "branch_key", item.key);
+      onUpdateBranchDraft(idx, "label", item.label);
+      onUpdateBranchDraft(idx, "min_value", item.minVal);
+      onUpdateBranchDraft(idx, "max_value", item.maxVal);
+      onUpdateBranchDraft(idx, "user_reply", item.reply);
+      onUpdateBranchDraft(idx, "report_note", item.note);
     });
 
-    const hasNumericRule = flatRules.some(({ rule }) => rule.threshold.trim() !== "");
-    if (hasNumericRule && !allowManualNumber) {
+    if (compiled.some((x) => x.hasNumber) && !allowManualNumber) {
       onChangeAllowManualNumber(true);
     }
   };
 
-  // Первичная инициализация веток при монтировании, если черновик пустой
   useEffect(() => {
     if (branchesDraft.length === 1 && !branchesDraft[0].label) {
-      syncStepsToDrafts(steps);
+      commitSteps(steps);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleAddStep = () => {
-    const nextIndex = steps.length;
-    const newStep: ScenarioStep = {
-      id: `step_${nextIndex + 1}_${Date.now()}`,
-      prompt: "Повторный замер / вопрос",
-      rules: [
-        {
-          id: `rule_${Date.now()}_1`,
-          op: "gt",
-          threshold: "90",
-          actionText: "Выпей дополнительную дозу",
-          nextStepIndex: null,
-        },
-        {
-          id: `rule_${Date.now()}_2`,
-          op: "lte",
-          threshold: "90",
-          actionText: "Продолжить по плану",
-          nextStepIndex: null,
-        },
-      ],
-    };
-    syncStepsToDrafts([...steps, newStep]);
+  const addStep = () => {
+    const idx = steps.length;
+    const firstMetricId = `m_${idx + 1}_1`;
+    const next: StepBlock[] = [
+      ...steps,
+      {
+        id: `step_${idx + 1}_${Date.now()}`,
+        title: `Следующий этап #${idx + 1}`,
+        metrics: [{ id: firstMetricId, name: "показатель" }],
+        rules: [
+          {
+            id: `r_${Date.now()}_1`,
+            combinator: "AND",
+            conditions: [{ id: `c_${Date.now()}_1`, metricId: firstMetricId, op: "gt", value: "" }],
+            reply: "",
+            nextStepIndex: null,
+          },
+        ],
+        fallbackReply: "",
+      },
+    ];
+    commitSteps(next);
   };
 
-  const handleRemoveStep = (stepIdx: number) => {
+  const removeStep = (sIdx: number) => {
     if (steps.length <= 1) return;
-    const filtered = steps
-      .filter((_, i) => i !== stepIdx)
+    const next = steps
+      .filter((_, i) => i !== sIdx)
       .map((s) => ({
         ...s,
         rules: s.rules.map((r) => {
           if (r.nextStepIndex === null) return r;
-          if (r.nextStepIndex === stepIdx) return { ...r, nextStepIndex: null };
-          if (r.nextStepIndex > stepIdx) return { ...r, nextStepIndex: r.nextStepIndex - 1 };
+          if (r.nextStepIndex === sIdx) return { ...r, nextStepIndex: null };
+          if (r.nextStepIndex > sIdx) return { ...r, nextStepIndex: r.nextStepIndex - 1 };
           return r;
         }),
       }));
-    syncStepsToDrafts(filtered);
+    commitSteps(next);
   };
 
-  const handleStepPromptChange = (stepIdx: number, prompt: string) => {
-    const next = steps.map((s, i) => (i === stepIdx ? { ...s, prompt } : s));
-    syncStepsToDrafts(next);
-  };
-
-  const handleAddRule = (stepIdx: number) => {
+  const addMetric = (sIdx: number) => {
     const next = steps.map((s, i) => {
-      if (i !== stepIdx) return s;
+      if (i !== sIdx) return s;
+      return {
+        ...s,
+        metrics: [...s.metrics, { id: `m_${Date.now()}_${s.metrics.length + 1}`, name: "" }],
+      };
+    });
+    commitSteps(next);
+  };
+
+  const updateMetricName = (sIdx: number, mId: string, name: string) => {
+    const next = steps.map((s, i) => {
+      if (i !== sIdx) return s;
+      return {
+        ...s,
+        metrics: s.metrics.map((m) => (m.id === mId ? { ...m, name } : m)),
+      };
+    });
+    commitSteps(next);
+  };
+
+  const addRule = (sIdx: number) => {
+    const next = steps.map((s, i) => {
+      if (i !== sIdx) return s;
+      const defaultMetric = s.metrics[0]?.id ?? "m_default";
       return {
         ...s,
         rules: [
           ...s.rules,
           {
-            id: `rule_${Date.now()}_${s.rules.length + 1}`,
-            op: "gt" as RuleOperator,
-            threshold: "",
-            actionText: "",
+            id: `r_${Date.now()}_${s.rules.length + 1}`,
+            combinator: "AND" as Combinator,
+            conditions: [
+              { id: `c_${Date.now()}_1`, metricId: defaultMetric, op: "gt" as Op, value: "" },
+            ],
+            reply: "",
             nextStepIndex: null,
           },
         ],
       };
     });
-    syncStepsToDrafts(next);
+    commitSteps(next);
   };
 
-  const handleRemoveRule = (stepIdx: number, ruleIdx: number) => {
+  const removeRule = (sIdx: number, rIdx: number) => {
     const next = steps.map((s, i) => {
-      if (i !== stepIdx || s.rules.length <= 1) return s;
+      if (i !== sIdx || s.rules.length <= 1) return s;
+      return { ...s, rules: s.rules.filter((_, idx) => idx !== rIdx) };
+    });
+    commitSteps(next);
+  };
+
+  const updateRule = (sIdx: number, rIdx: number, patch: Partial<RuleRow>) => {
+    const next = steps.map((s, i) => {
+      if (i !== sIdx) return s;
       return {
         ...s,
-        rules: s.rules.filter((_, rI) => rI !== ruleIdx),
+        rules: s.rules.map((r, idx) => (idx === rIdx ? { ...r, ...patch } : r)),
       };
     });
-    syncStepsToDrafts(next);
+    commitSteps(next);
   };
 
-  const handleRuleChange = (
-    stepIdx: number,
-    ruleIdx: number,
-    patch: Partial<ScenarioRule>
+  const addCondition = (sIdx: number, rIdx: number) => {
+    const next = steps.map((s, i) => {
+      if (i !== sIdx) return s;
+      const fallbackMetric = s.metrics[Math.min(1, s.metrics.length - 1)]?.id ?? s.metrics[0]?.id ?? "m";
+      return {
+        ...s,
+        rules: s.rules.map((r, idx) => {
+          if (idx !== rIdx) return r;
+          return {
+            ...r,
+            conditions: [
+              ...r.conditions,
+              {
+                id: `c_${Date.now()}_${r.conditions.length + 1}`,
+                metricId: fallbackMetric,
+                op: "lt" as Op,
+                value: "",
+              },
+            ],
+          };
+        }),
+      };
+    });
+    commitSteps(next);
+  };
+
+  const removeCondition = (sIdx: number, rIdx: number, cIdx: number) => {
+    const next = steps.map((s, i) => {
+      if (i !== sIdx) return s;
+      return {
+        ...s,
+        rules: s.rules.map((r, idx) => {
+          if (idx !== rIdx || r.conditions.length <= 1) return r;
+          return { ...r, conditions: r.conditions.filter((_, i2) => i2 !== cIdx) };
+        }),
+      };
+    });
+    commitSteps(next);
+  };
+
+  const updateCondition = (
+    sIdx: number,
+    rIdx: number,
+    cIdx: number,
+    patch: Partial<ConditionItem>
   ) => {
     const next = steps.map((s, i) => {
-      if (i !== stepIdx) return s;
+      if (i !== sIdx) return s;
       return {
         ...s,
-        rules: s.rules.map((r, rI) => (rI === ruleIdx ? { ...r, ...patch } : r)),
+        rules: s.rules.map((r, idx) => {
+          if (idx !== rIdx) return r;
+          return {
+            ...r,
+            conditions: r.conditions.map((c, i2) => (i2 === cIdx ? { ...c, ...patch } : c)),
+          };
+        }),
       };
     });
-    syncStepsToDrafts(next);
+    commitSteps(next);
   };
 
   return (
@@ -279,7 +415,7 @@ export function OwnerTab({
 
         {contacts.length > 0 && (
           <label style={styles.fieldGroup}>
-            <span style={styles.labelText}>Кому отправить (из контактов)</span>
+            <span style={styles.labelText}>Получатель из контактов</span>
             <select
               value={selectedContactId}
               onChange={(e) => onSelectContact(e.target.value)}
@@ -297,18 +433,18 @@ export function OwnerTab({
 
         <div style={styles.grid2}>
           <label style={styles.fieldGroup}>
-            <span style={styles.labelText}>Имя получателя</span>
+            <span style={styles.labelText}>Имя</span>
             <input
               type="text"
               value={recipientName}
               onChange={(e) => onChangeRecipientName(e.target.value)}
-              placeholder="Например, Алексей"
+              placeholder="Имя получателя"
               style={styles.input}
             />
           </label>
 
           <label style={styles.fieldGroup}>
-            <span style={styles.labelText}>Telegram ID получателя</span>
+            <span style={styles.labelText}>Telegram ID</span>
             <input
               type="number"
               value={recipientTgId}
@@ -319,12 +455,12 @@ export function OwnerTab({
         </div>
 
         <label style={styles.fieldGroup}>
-          <span style={styles.labelText}>Заголовок напоминания</span>
+          <span style={styles.labelText}>Напоминание</span>
           <input
             type="text"
             value={title}
             onChange={(e) => onChangeTitle(e.target.value)}
-            placeholder="Например, Контроль давления"
+            placeholder="Например, Проверка давления и температуры"
             style={styles.input}
           />
         </label>
@@ -346,164 +482,240 @@ export function OwnerTab({
               checked={allowManualNumber}
               onChange={(e) => onChangeAllowManualNumber(e.target.checked)}
             />
-            <span>Получатель вводит число</span>
+            <span>Числовой ввод</span>
           </label>
         </div>
 
         <div style={styles.fieldGroup}>
           <div style={styles.cardTop}>
-            <span style={styles.labelText}>Шаги и условия</span>
-            <button type="button" style={styles.ghostBtn} onClick={handleAddStep}>
-              + Добавить шаг
+            <span style={styles.labelText}>Логика и ветки</span>
+            <button type="button" style={styles.ghostBtn} onClick={addStep}>
+              + Шаг
             </button>
           </div>
 
           <div style={styles.stack}>
-            {steps.map((step, stepIdx) => (
+            {steps.map((step, sIdx) => (
               <div key={step.id} style={styles.branchCard}>
                 <div style={styles.cardTop}>
-                  <strong>Шаг #{stepIdx + 1}</strong>
+                  <strong>Шаг #{sIdx + 1}</strong>
                   {steps.length > 1 && (
-                    <button
-                      type="button"
-                      style={styles.dangerBtn}
-                      onClick={() => handleRemoveStep(stepIdx)}
-                    >
+                    <button type="button" style={styles.dangerBtn} onClick={() => removeStep(sIdx)}>
                       Удалить шаг
                     </button>
                   )}
                 </div>
 
-                <label style={styles.fieldGroup}>
-                  <span style={styles.smallLabel}>Что спрашиваем / замеряем</span>
+                <div style={styles.fieldGroup}>
+                  <div style={styles.cardTop}>
+                    <span style={styles.smallLabel}>Показатели (что вводит человек)</span>
+                    <button type="button" style={styles.ghostBtn} onClick={() => addMetric(sIdx)}>
+                      + Показатель
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                    {step.metrics.map((m) => (
+                      <input
+                        key={m.id}
+                        type="text"
+                        value={m.name}
+                        onChange={(e) => updateMetricName(sIdx, m.id, e.target.value)}
+                        placeholder="давление"
+                        style={{ ...styles.input, width: "auto", minWidth: 130 }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div style={styles.stack}>
+                  {step.rules.map((rule, rIdx) => {
+                    const preview = summarizeConditions(step, rule);
+                    return (
+                      <div
+                        key={rule.id}
+                        style={{
+                          padding: 10,
+                          borderRadius: 8,
+                          border: "1px solid rgba(128,128,128,0.25)",
+                        }}
+                      >
+                        <div style={styles.cardTop}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <span style={styles.smallLabel}>Правило #{rIdx + 1}: если</span>
+                            <select
+                              value={rule.combinator}
+                              onChange={(e) =>
+                                updateRule(sIdx, rIdx, { combinator: e.target.value as Combinator })
+                              }
+                              style={{ ...styles.input, width: "auto", padding: "4px 8px" }}
+                            >
+                              <option value="AND">все (И)</option>
+                              <option value="OR">любое (ИЛИ)</option>
+                            </select>
+                          </div>
+
+                          {step.rules.length > 1 && (
+                            <button
+                              type="button"
+                              style={styles.dangerBtn}
+                              onClick={() => removeRule(sIdx, rIdx)}
+                            >
+                              Удалить правило
+                            </button>
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                          {rule.conditions.map((c, cIdx) => (
+                            <div
+                              key={c.id}
+                              style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}
+                            >
+                              {cIdx > 0 && (
+                                <span style={styles.smallLabel}>
+                                  {rule.combinator === "AND" ? "И" : "ИЛИ"}
+                                </span>
+                              )}
+
+                              <select
+                                value={c.metricId}
+                                onChange={(e) =>
+                                  updateCondition(sIdx, rIdx, cIdx, { metricId: e.target.value })
+                                }
+                                style={{ ...styles.input, width: "auto", minWidth: 120 }}
+                              >
+                                {step.metrics.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name.trim() || "показатель"}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <select
+                                value={c.op}
+                                onChange={(e) =>
+                                  updateCondition(sIdx, rIdx, cIdx, { op: e.target.value as Op })
+                                }
+                                style={{ ...styles.input, width: "auto" }}
+                              >
+                                <option value="gt">&gt;</option>
+                                <option value="gte">&gt;=</option>
+                                <option value="lt">&lt;</option>
+                                <option value="lte">&lt;=</option>
+                                <option value="eq">=</option>
+                              </select>
+
+                              <input
+                                type="number"
+                                step="any"
+                                value={c.value}
+                                onChange={(e) =>
+                                  updateCondition(sIdx, rIdx, cIdx, { value: e.target.value })
+                                }
+                                placeholder="число"
+                                style={{ ...styles.input, width: 100 }}
+                              />
+
+                              {rule.conditions.length > 1 && (
+                                <button
+                                  type="button"
+                                  style={styles.dangerBtn}
+                                  onClick={() => removeCondition(sIdx, rIdx, cIdx)}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            style={styles.ghostBtn}
+                            onClick={() => addCondition(sIdx, rIdx)}
+                          >
+                            + Условие (И / ИЛИ)
+                          </button>
+                        </div>
+
+                        <div style={{ ...styles.grid2, marginTop: 10 }}>
+                          <label style={styles.fieldGroup}>
+                            <span style={styles.smallLabel}>Тогда (сообщение / действие)</span>
+                            <input
+                              type="text"
+                              value={rule.reply}
+                              onChange={(e) => updateRule(sIdx, rIdx, { reply: e.target.value })}
+                              placeholder="Например, Выпей таблетку Х"
+                              style={styles.input}
+                            />
+                          </label>
+
+                          <label style={styles.fieldGroup}>
+                            <span style={styles.smallLabel}>Дальше</span>
+                            <select
+                              value={rule.nextStepIndex === null ? "" : String(rule.nextStepIndex)}
+                              onChange={(e) =>
+                                updateRule(sIdx, rIdx, {
+                                  nextStepIndex:
+                                    e.target.value === "" ? null : Number(e.target.value),
+                                })
+                              }
+                              style={styles.input}
+                            >
+                              <option value="">Завершить</option>
+                              {steps.map((st, idx) =>
+                                idx === sIdx ? null : (
+                                  <option key={st.id} value={String(idx)}>
+                                    Шаг #{idx + 1}
+                                  </option>
+                                )
+                              )}
+                            </select>
+                          </label>
+                        </div>
+
+                        <div style={{ ...styles.muted, marginTop: 6, fontSize: 12 }}>
+                          Формула: если {preview.expr || "—"} → «{rule.reply.trim() || "—"}»
+                          {rule.nextStepIndex !== null ? ` → Шаг #${rule.nextStepIndex + 1}` : ""}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                  <button type="button" style={styles.ghostBtn} onClick={() => addRule(sIdx)}>
+                    + Правило
+                  </button>
+                </div>
+
+                <label style={{ ...styles.fieldGroup, marginTop: 10 }}>
+                  <span style={styles.smallLabel}>Иначе (если ни одно правило не подошло)</span>
                   <input
                     type="text"
-                    value={step.prompt}
-                    onChange={(e) => handleStepPromptChange(stepIdx, e.target.value)}
-                    placeholder="Например, Введите давление"
+                    value={step.fallbackReply}
+                    onChange={(e) => {
+                      const next = steps.map((item, i) =>
+                        i === sIdx ? { ...item, fallbackReply: e.target.value } : item
+                      );
+                      commitSteps(next);
+                    }}
+                    placeholder="Например, Повторно замерить через 30 мин"
                     style={styles.input}
                   />
                 </label>
-
-                <div style={styles.stack}>
-                  {step.rules.map((rule, ruleIdx) => (
-                    <div
-                      key={rule.id}
-                      style={{
-                        padding: 10,
-                        borderRadius: 8,
-                        border: "1px solid rgba(128,128,128,0.25)",
-                      }}
-                    >
-                      <div style={styles.cardTop}>
-                        <span style={styles.smallLabel}>Условие #{ruleIdx + 1}</span>
-                        {step.rules.length > 1 && (
-                          <button
-                            type="button"
-                            style={styles.dangerBtn}
-                            onClick={() => handleRemoveRule(stepIdx, ruleIdx)}
-                          >
-                            Убрать условие
-                          </button>
-                        )}
-                      </div>
-
-                      <div style={styles.grid2}>
-                        <label style={styles.fieldGroup}>
-                          <span style={styles.smallLabel}>Условие</span>
-                          <select
-                            value={rule.op}
-                            onChange={(e) =>
-                              handleRuleChange(stepIdx, ruleIdx, {
-                                op: e.target.value as RuleOperator,
-                              })
-                            }
-                            style={styles.input}
-                          >
-                            <option value="gt">Если &gt;</option>
-                            <option value="gte">Если &gt;=</option>
-                            <option value="lt">Если &lt;</option>
-                            <option value="lte">Если &lt;=</option>
-                            <option value="eq">Если =</option>
-                          </select>
-                        </label>
-
-                        <label style={styles.fieldGroup}>
-                          <span style={styles.smallLabel}>Значение (например, 90)</span>
-                          <input
-                            type="number"
-                            step="any"
-                            value={rule.threshold}
-                            onChange={(e) =>
-                              handleRuleChange(stepIdx, ruleIdx, { threshold: e.target.value })
-                            }
-                            placeholder="90"
-                            style={styles.input}
-                          />
-                        </label>
-                      </div>
-
-                      <div style={styles.grid2}>
-                        <label style={styles.fieldGroup}>
-                          <span style={styles.smallLabel}>Что отправить получателю</span>
-                          <input
-                            type="text"
-                            value={rule.actionText}
-                            onChange={(e) =>
-                              handleRuleChange(stepIdx, ruleIdx, { actionText: e.target.value })
-                            }
-                            placeholder="Например, Выпей таблетку Х"
-                            style={styles.input}
-                          />
-                        </label>
-
-                        <label style={styles.fieldGroup}>
-                          <span style={styles.smallLabel}>Продолжить ветку дальше</span>
-                          <select
-                            value={rule.nextStepIndex === null ? "" : String(rule.nextStepIndex)}
-                            onChange={(e) =>
-                              handleRuleChange(stepIdx, ruleIdx, {
-                                nextStepIndex:
-                                  e.target.value === "" ? null : Number(e.target.value),
-                              })
-                            }
-                            style={styles.input}
-                          >
-                            <option value="">Завершить на этом действии</option>
-                            {steps.map((targetStep, targetIdx) =>
-                              targetIdx === stepIdx ? null : (
-                                <option key={targetStep.id} value={String(targetIdx)}>
-                                  Перейти к шагу #{targetIdx + 1}
-                                </option>
-                              )
-                            )}
-                          </select>
-                        </label>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div style={{ marginTop: 8 }}>
-                  <button
-                    type="button"
-                    style={styles.ghostBtn}
-                    onClick={() => handleAddRule(stepIdx)}
-                  >
-                    + Добавить условие
-                  </button>
-                </div>
               </div>
             ))}
           </div>
         </div>
 
         <button type="submit" style={styles.primaryBtn} disabled={creatingReminder}>
-          {creatingReminder ? "Создание..." : "Создать напоминание"}
+          {creatingReminder ? "Создание..." : "Создать"}
         </button>
       </form>
 
-      <h2 style={{ ...styles.h2, marginTop: 24 }}>Созданные мной напоминания</h2>
+      <h2 style={{ ...styles.h2, marginTop: 24 }}>Мои напоминания</h2>
       {ownedReminders.length === 0 ? (
         <p style={styles.muted}>Напоминаний пока нет.</p>
       ) : (
@@ -523,17 +735,21 @@ export function OwnerTab({
                         : styles.statusExpired
                     }
                   >
-                    {r.status}
+                    {r.status === "waiting"
+                      ? "ожидает"
+                      : r.status === "answered"
+                      ? "выполнено"
+                      : "просрочено"}
                   </span>
                 </div>
                 <p style={styles.muted}>
                   Кому: {r.recipient_name} ({r.recipient_telegram_id}) • Дедлайн:{" "}
-                  {formatDateTime(r.deadline_at)} • Отчёт отправлен: {r.report_sent ? "да" : "нет"}
+                  {formatDateTime(r.deadline_at)}
                 </p>
                 <p style={styles.muted}>
-                  Условий: {r.branches.length}
-                  {chosenBranch ? ` • Выбрано: ${chosenBranch.report_note}` : ""}
-                  {r.entered_value !== null ? ` • Число: ${r.entered_value}` : ""}
+                  Правил: {r.branches.length}
+                  {chosenBranch ? ` • Результат: ${chosenBranch.report_note}` : ""}
+                  {r.entered_value !== null ? ` • Значение: ${r.entered_value}` : ""}
                 </p>
               </article>
             );
