@@ -1,4 +1,5 @@
 import os
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,7 +44,7 @@ async def _send_reminder_prompt(reminder: ReminderModel) -> bool:
     sep = "&" if "?" in webapp_url else "?"
     target_url = f"{webapp_url}{sep}reminder_id={reminder.id}"
 
-    reply_markup = {
+    reply_markup: dict[str, Any] = {
         "inline_keyboard": [
             [{"text": "Отметить действие", "web_app": {"url": target_url}}]
         ]
@@ -76,6 +77,17 @@ def _has_numeric_conditions(reminder: ReminderModel) -> bool:
     )
 
 
+def _match_branch_by_value(
+    branches: list[ReminderBranchModel], value: float
+) -> ReminderBranchModel | None:
+    for b in sorted(branches, key=lambda item: item.sort_order):
+        min_ok = b.min_value is None or value >= b.min_value
+        max_ok = b.max_value is None or value <= b.max_value
+        if min_ok and max_ok:
+            return b
+    return None
+
+
 def _build_owner_report(reminder: ReminderModel, complaints: str | None) -> str:
     chosen = next(
         (b for b in reminder.branches if str(b.id) == reminder.selected_branch_id),
@@ -100,6 +112,17 @@ def _build_owner_report(reminder: ReminderModel, complaints: str | None) -> str:
         lines.append(f"Жалобы: {complaints.strip()}")
 
     return "\n".join(lines)
+
+
+async def _load_reminder_with_branches(
+    db: AsyncSession, reminder_id: UUID
+) -> ReminderModel | None:
+    stmt = (
+        select(ReminderModel)
+        .options(selectinload(ReminderModel.branches))
+        .where(ReminderModel.id == reminder_id)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
 
 
 @router.get("/incoming", response_model=list[ReminderOut])
@@ -195,20 +218,16 @@ async def create_reminder(
         db.add(branch)
 
     await db.commit()
-
-    stmt = (
-        select(ReminderModel)
-        .options(selectinload(ReminderModel.branches))
-        .where(ReminderModel.id == reminder_id)
-    )
-    created = (await db.execute(stmt)).scalar_one()
+    created = await _load_reminder_with_branches(db, reminder_id)
+    assert created is not None
 
     if remind_at_dt <= now:
         sent = await _send_reminder_prompt(created)
         if sent:
             created.notified_at = utcnow()
             await db.commit()
-            created = (await db.execute(stmt)).scalar_one()
+            created = await _load_reminder_with_branches(db, reminder_id)
+            assert created is not None
 
     return created
 
@@ -220,12 +239,7 @@ async def answer_reminder(
     tg_user_id: int | None = Depends(verify_telegram_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReminderModel:
-    stmt = (
-        select(ReminderModel)
-        .options(selectinload(ReminderModel.branches))
-        .where(ReminderModel.id == reminder_id)
-    )
-    reminder = (await db.execute(stmt)).scalar_one_or_none()
+    reminder = await _load_reminder_with_branches(db, reminder_id)
     if not reminder:
         raise HTTPException(status_code=404, detail="Reminder not found")
 
@@ -261,13 +275,7 @@ async def answer_reminder(
             )
 
     if chosen_branch is None and payload.entered_value is not None:
-        sorted_branches = sorted(reminder.branches, key=lambda b: b.sort_order)
-        for b in sorted_branches:
-            min_ok = b.min_value is None or payload.entered_value >= b.min_value
-            max_ok = b.max_value is None or payload.entered_value <= b.max_value
-            if min_ok and max_ok:
-                chosen_branch = b
-                break
+        chosen_branch = _match_branch_by_value(reminder.branches, payload.entered_value)
 
     if payload.entered_value is not None:
         if (
@@ -303,4 +311,6 @@ async def answer_reminder(
         reminder.report_sent = True
 
     await db.commit()
-    return (await db.execute(stmt)).scalar_one()
+    updated = await _load_reminder_with_branches(db, reminder_id)
+    assert updated is not None
+    return updated

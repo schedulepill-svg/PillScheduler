@@ -1,8 +1,12 @@
 ﻿from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+import os
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import models as _models  # noqa: F401
@@ -32,14 +36,21 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     await engine.dispose()
 
 
+def _get_allowed_origins() -> list[str]:
+    env_origins = os.getenv("CORS_ORIGINS", "").strip()
+    if env_origins:
+        return [o.strip().rstrip("/") for o in env_origins.split(",") if o.strip()]
+    return [
+        "https://pillscheduler.onrender.com",
+        "http://localhost:5173",
+    ]
+
+
 app = FastAPI(title="PillScheduler API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://pillscheduler.onrender.com",
-        "http://localhost:5173",
-    ],
+    allow_origins=_get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
@@ -54,3 +65,18 @@ async def health_check() -> dict[str, str]:
 app.include_router(cron_router)
 app.include_router(contacts_router)
 app.include_router(reminders_router)
+
+docs_dir = Path(__file__).resolve().parents[2] / "docs"
+if docs_dir.is_dir():
+    assets_dir = docs_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (docs_dir / full_path).resolve()
+        if full_path and candidate.is_file() and str(candidate).startswith(str(docs_dir.resolve())):
+            return FileResponse(candidate)
+        return FileResponse(docs_dir / "index.html")

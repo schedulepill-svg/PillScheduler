@@ -10,7 +10,11 @@ import httpx
 
 router = Router()
 
-API_BASE_URL = os.getenv("PILLSCHEDULER_API_URL", "https://pillscheduler.onrender.com").rstrip("/")
+API_BASE_URL = (
+    os.getenv("PILLSCHEDULER_API_URL")
+    or os.getenv("API_BASE_URL")
+    or "https://pillscheduler.onrender.com"
+).strip().rstrip("/")
 
 
 def _format_user_name(source: Message | CallbackQuery) -> str:
@@ -23,6 +27,11 @@ def _format_user_name(source: Message | CallbackQuery) -> str:
     if user.username:
         return f"@{user.username}"
     return f"TG {user.id}"
+
+
+@router.message(CommandStart(deep_link=False))
+async def start_plain(message: Message) -> None:
+    await message.answer("PillScheduler готов к работе.")
 
 
 @router.message(CommandStart(deep_link=True))
@@ -40,9 +49,14 @@ async def start_with_invite(message: Message) -> None:
         await message.answer("Некорректная ссылка приглашения.")
         return
 
+    callback_data = f"acc_inv:{token}"
+    if len(callback_data.encode("utf-8")) > 64:
+        await message.answer("Некорректный формат токена приглашения.")
+        return
+
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="Подтвердить контакт", callback_data=f"acc_inv:{token}")]
+            [InlineKeyboardButton(text="Подтвердить контакт", callback_data=callback_data)]
         ]
     )
     await message.answer(
@@ -55,7 +69,13 @@ async def start_with_invite(message: Message) -> None:
 async def on_accept_invite(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data:
         return
-    token = callback.data.split(":", maxsplit=1)[1].strip()
+
+    _, token = callback.data.split(":", maxsplit=1)
+    token = token.strip()
+    if not token:
+        await callback.answer("Некорректный токен", show_alert=True)
+        return
+
     respondent_name = _format_user_name(callback)
 
     try:
@@ -77,11 +97,14 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
     if resp.status_code == 200:
         await callback.answer("Данные отправлены")
         if callback.message:
-            await callback.message.edit_text("Готово! Ваши данные отправлены пригласившему пользователю.")
+            await callback.message.edit_text(
+                "Готово! Ваши данные отправлены пригласившему пользователю.",
+                reply_markup=None,
+            )
     else:
         detail = ""
         try:
-            detail = resp.json().get("detail", "")
+            detail = str(resp.json().get("detail", ""))
         except Exception:
             detail = resp.text
         await callback.answer("Не удалось принять приглашение", show_alert=True)
@@ -94,9 +117,17 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data or not callback.message or not callback.message.text:
         return
 
-    _, owner_str, recipient_str = callback.data.split(":", maxsplit=2)
-    owner_id = int(owner_str)
-    recipient_id = int(recipient_str)
+    parts = callback.data.split(":", maxsplit=2)
+    if len(parts) != 3:
+        await callback.answer("Некорректные данные кнопки", show_alert=True)
+        return
+
+    try:
+        owner_id = int(parts[1])
+        recipient_id = int(parts[2])
+    except ValueError:
+        await callback.answer("Некорректные ID в кнопке", show_alert=True)
+        return
 
     if int(callback.from_user.id) != owner_id:
         await callback.answer("Эта кнопка только для владельца контактов", show_alert=True)
@@ -123,5 +154,6 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
 
     await callback.answer("Сохранено в контакты")
     await callback.message.edit_text(
-        f"{callback.message.text}\n\n✅ Сохранено в ваши контакты."
+        f"{callback.message.text}\n\n✅ Сохранено в ваши контакты.",
+        reply_markup=None,
     )

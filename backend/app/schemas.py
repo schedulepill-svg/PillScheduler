@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ContactOut(BaseModel):
@@ -22,7 +22,7 @@ class InviteCreateOut(BaseModel):
 
 
 class InviteAcceptPayload(BaseModel):
-    token: str
+    token: str = Field(min_length=1)
     respondent_telegram_id: int
     respondent_name: str = Field(min_length=1)
 
@@ -41,6 +41,16 @@ class BranchCreate(BaseModel):
     max_value: float | None = None
     user_reply: str = "Ответ принят."
     report_note: str = ""
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "BranchCreate":
+        if (
+            self.min_value is not None
+            and self.max_value is not None
+            and self.max_value < self.min_value
+        ):
+            raise ValueError("max_value must be greater than or equal to min_value")
+        return self
 
 
 class BranchOut(BaseModel):
@@ -62,6 +72,7 @@ class ReminderCreate(BaseModel):
     recipient_telegram_id: int
     recipient_name: str = Field(min_length=1)
     title: str = Field(min_length=1)
+    remind_at: datetime | None = None
     deadline_at: datetime
     allow_manual_number: bool = False
     branches: list[BranchCreate] = Field(min_length=1)
@@ -73,6 +84,8 @@ class ReminderOut(BaseModel):
     recipient_telegram_id: int
     recipient_name: str
     title: str
+    remind_at: datetime | None = None
+    notified_at: datetime | None = None
     deadline_at: datetime
     allow_manual_number: bool
     status: Literal["waiting", "answered", "expired"]
@@ -90,6 +103,7 @@ class AnswerPayload(BaseModel):
     recipient_telegram_id: int
     selected_branch_id: str | None = None
     entered_value: float | None = None
+    complaints: str | None = None
 
 
 class CronDispatchResult(BaseModel):

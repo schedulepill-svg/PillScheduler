@@ -33,7 +33,7 @@ def _engine_connect_args() -> dict[str, object]:
         args["statement_cache_size"] = 0
 
     if os.getenv("DB_SSL", "1").strip() == "1":
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx = ssl.create_default_context()
         if os.getenv("DB_SSL_VERIFY", "0").strip() != "1":
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
@@ -45,6 +45,9 @@ def _engine_connect_args() -> dict[str, object]:
 engine = create_async_engine(
     _build_async_database_url(),
     pool_pre_ping=True,
+    pool_size=5,
+    max_overflow=10,
+    pool_recycle=1800,
     connect_args=_engine_connect_args(),
 )
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)

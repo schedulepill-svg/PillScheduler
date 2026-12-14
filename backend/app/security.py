@@ -7,6 +7,8 @@ from urllib.parse import parse_qsl
 
 from fastapi import Header, HTTPException
 
+DEFAULT_MAX_AGE_SECONDS = 86400
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -18,21 +20,59 @@ def normalize_dt(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _max_age_seconds() -> int:
+    raw = os.getenv("INIT_DATA_MAX_AGE_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_MAX_AGE_SECONDS
+    try:
+        value = int(raw)
+        return value if value > 0 else DEFAULT_MAX_AGE_SECONDS
+    except ValueError:
+        return DEFAULT_MAX_AGE_SECONDS
+
+
 def _verify_init_data(init_data: str, bot_token: str) -> int | None:
-    pairs = dict(parse_qsl(init_data, keep_blank_values=True))
-    received_hash = pairs.pop("hash", None)
+    pairs = parse_qsl(init_data, keep_blank_values=True)
+    if not pairs:
+        return None
+
+    received_hash: str | None = None
+    filtered_pairs: list[tuple[str, str]] = []
+    data_map: dict[str, str] = {}
+
+    for k, v in pairs:
+        if k == "hash":
+            received_hash = v
+        else:
+            filtered_pairs.append((k, v))
+            data_map[k] = v
+
     if not received_hash:
         return None
-    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(filtered_pairs))
     secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
     computed_hash = hmac.new(
         secret_key, data_check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
+
     if not hmac.compare_digest(computed_hash, received_hash):
         return None
-    raw_user = pairs.get("user")
+
+    raw_auth_date = data_map.get("auth_date")
+    if raw_auth_date:
+        try:
+            auth_ts = int(raw_auth_date)
+            now_ts = int(utcnow().timestamp())
+            if now_ts - auth_ts > _max_age_seconds():
+                return None
+        except ValueError:
+            return None
+
+    raw_user = data_map.get("user")
     if not raw_user:
         return None
+
     try:
         user_obj = json.loads(raw_user)
         uid = user_obj.get("id")
@@ -53,11 +93,9 @@ async def verify_telegram_user(
         return None
 
     if not bot_token:
-        if strict:
-            raise HTTPException(status_code=500, detail="BOT_TOKEN is not configured")
-        return None
+        raise HTTPException(status_code=500, detail="BOT_TOKEN is not configured")
 
     tg_id = _verify_init_data(x_telegram_init_data, bot_token)
     if tg_id is None:
-        raise HTTPException(status_code=401, detail="Invalid Telegram initData signature")
+        raise HTTPException(status_code=401, detail="Invalid or expired Telegram initData")
     return tg_id
