@@ -1,12 +1,18 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AnswersTab } from "./components/AnswersTab";
+import { apiRequest } from "./api";
+import { ContactsSection } from "./components/ContactsSection";
 import { CreateTab } from "./components/CreateTab";
-import { TasksTab } from "./components/TasksTab";
-import type { BranchDraft, Contact, InviteLinkInfo, Reminder } from "./types";
+import { MyTasksTab } from "./components/MyTasksTab";
+import { TaskDetailPage } from "./components/TaskDetailPage";
+import type {
+  BranchDraft,
+  Contact,
+  CreateReminderPayload,
+  InviteLinkInfo,
+  Reminder,
+} from "./types";
 
-type ActiveMenu = "create" | "answers" | "tasks";
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ?? "";
+type MenuSection = "create" | "tasks" | "contacts";
 
 function toLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -15,26 +21,41 @@ function toLocalInputValue(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
+function extractReminderIdFromUrl(searchParams: URLSearchParams): string | null {
+  const direct = searchParams.get("reminder_id");
+  if (direct) return direct;
+
+  const startParam =
+    searchParams.get("tgWebAppStartParam") ||
+    window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
+    "";
+  if (startParam.startsWith("rem_")) {
+    return startParam.slice(4);
+  }
+  return null;
+}
+
 export function App() {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
-  const deepLinkReminderId = searchParams.get("reminder_id");
+  const initialTaskId = useMemo(() => extractReminderIdFromUrl(searchParams), [searchParams]);
 
-  const [activeTab, setActiveTab] = useState<ActiveMenu>(deepLinkReminderId ? "tasks" : "create");
+  const [menu, setMenu] = useState<MenuSection>("tasks");
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(initialTaskId);
   const [userId, setUserId] = useState<number | null>(null);
-  const [initData, setInitData] = useState<string>("");
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [ownedReminders, setOwnedReminders] = useState<Reminder[]>([]);
   const [incomingReminders, setIncomingReminders] = useState<Reminder[]>([]);
+  const [loading, setLoading] = useState(false);
 
-  const [bannerError, setBannerError] = useState<string | null>(null);
-  const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Инвайты
+  // Приглашения
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [inviteInfo, setInviteInfo] = useState<InviteLinkInfo | null>(null);
 
-  // Форма создания
+  // Форма создания напоминания
   const [selectedContactId, setSelectedContactId] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [recipientTgId, setRecipientTgId] = useState("");
@@ -47,18 +68,14 @@ export function App() {
   const [branchesDraft, setBranchesDraft] = useState<BranchDraft[]>([]);
   const [creatingReminder, setCreatingReminder] = useState(false);
 
-  // Ответы на задачи
-  const [enteredValueByReminder, setEnteredValueByReminder] = useState<Record<string, string>>({});
-  const [complaintsByReminder, setComplaintsByReminder] = useState<Record<string, string>>({});
-  const [submittingReminderId, setSubmittingReminderId] = useState<string | null>(null);
+  // Отправка выполнения на странице задания
+  const [submittingTask, setSubmittingTask] = useState(false);
 
   useEffect(() => {
     const tg = window.Telegram?.WebApp;
     if (tg) {
       tg.ready();
       tg.expand();
-      const rawInit = tg.initData || "";
-      setInitData(rawInit);
       const uid = tg.initDataUnsafe?.user?.id;
       if (typeof uid === "number") {
         setUserId(uid);
@@ -71,73 +88,52 @@ export function App() {
     }
   }, [searchParams]);
 
-  const apiFetch = useCallback(
-    async <T,>(path: string, init?: RequestInit): Promise<T> => {
-      const headers = new Headers(init?.headers ?? {});
-      if (!headers.has("Content-Type") && init?.body) {
-        headers.set("Content-Type", "application/json");
-      }
-      if (initData) {
-        headers.set("X-Telegram-Init-Data", initData);
-      }
-      const res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
-      if (!res.ok) {
-        let msg = `HTTP ${res.status}`;
-        try {
-          const data = (await res.json()) as { detail?: string };
-          if (data.detail) msg = data.detail;
-        } catch {
-          // ignore
-        }
-        throw new Error(msg);
-      }
-      return (await res.json()) as T;
-    },
-    [initData]
-  );
-
-  const loadAll = useCallback(async () => {
+  const refreshData = useCallback(async () => {
     if (!userId) return;
+    setLoading(true);
     try {
       const [cList, owned, incoming] = await Promise.all([
-        apiFetch<Contact[]>(`/api/contacts?owner_telegram_id=${userId}`),
-        apiFetch<Reminder[]>(`/api/reminders/owned?owner_telegram_id=${userId}`),
-        apiFetch<Reminder[]>(`/api/reminders/incoming?recipient_telegram_id=${userId}`),
+        apiRequest<Contact[]>(`/api/contacts?owner_telegram_id=${userId}`),
+        apiRequest<Reminder[]>(`/api/reminders/owned?owner_telegram_id=${userId}`),
+        apiRequest<Reminder[]>(`/api/reminders/incoming?recipient_telegram_id=${userId}`),
       ]);
       setContacts(cList);
       setOwnedReminders(owned);
       setIncomingReminders(incoming);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Ошибка загрузки данных");
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка загрузки данных");
+    } finally {
+      setLoading(false);
     }
-  }, [apiFetch, userId]);
+  }, [userId]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void refreshData();
+  }, [refreshData]);
 
   const handleSelectContact = (contactId: string) => {
     setSelectedContactId(contactId);
-    const found = contacts.find((c) => c.id === contactId);
-    if (found) {
-      setRecipientName(found.display_name);
-      setRecipientTgId(String(found.recipient_telegram_id));
+    const contact = contacts.find((c) => c.id === contactId);
+    if (contact) {
+      setRecipientName(contact.display_name);
+      setRecipientTgId(String(contact.recipient_telegram_id));
+      setMenu("create");
     }
   };
 
   const handleCreateInvite = async () => {
     if (!userId) return;
     setCreatingInvite(true);
-    setBannerError(null);
+    setErrorMsg(null);
     try {
-      const res = await apiFetch<InviteLinkInfo>(
+      const info = await apiRequest<InviteLinkInfo>(
         `/api/contacts/invites?owner_telegram_id=${userId}`,
-        { method: "POST" }
+        { method: "POST", idempotent: true }
       );
-      setInviteInfo(res);
-      setBannerSuccess("Ссылка приглашения создана и отправлена вам в Telegram.");
+      setInviteInfo(info);
+      setSuccessMsg("Приглашение создано.");
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Не удалось создать приглашение");
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка создания приглашения");
     } finally {
       setCreatingInvite(false);
     }
@@ -146,188 +142,196 @@ export function App() {
   const handleCreateReminder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userId) return;
-    setBannerError(null);
-    setBannerSuccess(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
 
-    const parsedRecipientId = Number(recipientTgId);
-    if (!recipientName.trim() || !Number.isFinite(parsedRecipientId) || parsedRecipientId <= 0) {
-      setBannerError("Укажите получателя (имя и корректный Telegram ID).");
+    const parsedTgId = Number(recipientTgId);
+    if (!recipientName.trim() || !Number.isFinite(parsedTgId) || parsedTgId <= 0) {
+      setErrorMsg("Укажите получателя и корректный Telegram ID.");
       return;
     }
     if (!title.trim()) {
-      setBannerError("Введите текст задачи или название препарата.");
+      setErrorMsg("Укажите название задачи или препарата.");
       return;
     }
 
     const remindDate = new Date(remindAtLocal);
     const deadlineDate = new Date(deadlineLocal);
     if (Number.isNaN(remindDate.getTime()) || Number.isNaN(deadlineDate.getTime())) {
-      setBannerError("Проверьте корректность времени отправки и дедлайна.");
+      setErrorMsg("Некорректные дата и время.");
       return;
     }
 
     setCreatingReminder(true);
     try {
-      await apiFetch<Reminder>("/api/reminders", {
+      const payload: CreateReminderPayload = {
+        owner_telegram_id: userId,
+        recipient_telegram_id: parsedTgId,
+        recipient_name: recipientName.trim(),
+        title: title.trim(),
+        remind_at: remindDate.toISOString(),
+        deadline_at: deadlineDate.toISOString(),
+        allow_manual_number: allowManualNumber,
+        branches: branchesDraft.map((b, idx) => ({
+          branch_key: b.branch_key || `branch_${idx + 1}`,
+          sort_order: idx,
+          label: b.label || `Вариант ${idx + 1}`,
+          min_value: b.min_value.trim() !== "" ? Number(b.min_value) : null,
+          max_value: b.max_value.trim() !== "" ? Number(b.max_value) : null,
+          user_reply: b.user_reply || "Принято",
+          report_note: b.report_note || b.label,
+        })),
+      };
+
+      await apiRequest<Reminder>("/api/reminders", {
         method: "POST",
-        body: JSON.stringify({
-          owner_telegram_id: userId,
-          recipient_telegram_id: parsedRecipientId,
-          recipient_name: recipientName.trim(),
-          title: title.trim(),
-          remind_at: remindDate.toISOString(),
-          deadline_at: deadlineDate.toISOString(),
-          allow_manual_number: allowManualNumber,
-          branches: branchesDraft.map((b, idx) => ({
-            branch_key: b.branch_key || `branch_${idx + 1}`,
-            sort_order: idx,
-            label: b.label || `Вариант ${idx + 1}`,
-            min_value: b.min_value.trim() !== "" ? Number(b.min_value) : null,
-            max_value: b.max_value.trim() !== "" ? Number(b.max_value) : null,
-            user_reply: b.user_reply || "Принято",
-            report_note: b.report_note || b.label,
-          })),
-        }),
+        body: JSON.stringify(payload),
+        idempotent: true,
       });
 
       setTitle("");
-      setBannerSuccess("Напоминание создано.");
-      await loadAll();
+      setSuccessMsg("Напоминание запланировано.");
+      setMenu("tasks");
+      await refreshData();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Ошибка создания напоминания");
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка создания напоминания");
     } finally {
       setCreatingReminder(false);
     }
   };
 
-  const handleSubmitSimpleBranch = async (reminder: Reminder, branchId: string) => {
+  const handleSubmitSimple = async (
+    reminder: Reminder,
+    branchId: string,
+    complaints: string | null
+  ) => {
     if (!userId) return;
-    setSubmittingReminderId(reminder.id);
-    setBannerError(null);
-    setBannerSuccess(null);
+    setSubmittingTask(true);
+    setErrorMsg(null);
     try {
-      await apiFetch<Reminder>(`/api/reminders/${reminder.id}/answer`, {
+      await apiRequest<Reminder>(`/api/reminders/${reminder.id}/answer`, {
         method: "POST",
         body: JSON.stringify({
           recipient_telegram_id: userId,
           selected_branch_id: branchId,
           entered_value: null,
-          complaints: (complaintsByReminder[reminder.id] ?? "").trim() || null,
+          complaints,
         }),
+        idempotent: true,
       });
-      setBannerSuccess("Отметка отправлена создателю.");
-      await loadAll();
+      setSuccessMsg("Задание отмечено, создателю отправлено уведомление.");
+      await refreshData();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Ошибка отправки ответа");
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка отметки задания");
     } finally {
-      setSubmittingReminderId(null);
+      setSubmittingTask(false);
     }
   };
 
-  const handleSubmitConditionalAnswer = async (reminder: Reminder) => {
+  const handleSubmitConditional = async (
+    reminder: Reminder,
+    enteredValue: number,
+    complaints: string | null
+  ) => {
     if (!userId) return;
-    const raw = (enteredValueByReminder[reminder.id] ?? "").trim();
-    const num = Number(raw);
-    if (raw === "" || !Number.isFinite(num)) {
-      setBannerError("Введите числовое значение.");
-      return;
-    }
-
-    setSubmittingReminderId(reminder.id);
-    setBannerError(null);
-    setBannerSuccess(null);
+    setSubmittingTask(true);
+    setErrorMsg(null);
     try {
-      await apiFetch<Reminder>(`/api/reminders/${reminder.id}/answer`, {
+      await apiRequest<Reminder>(`/api/reminders/${reminder.id}/answer`, {
         method: "POST",
         body: JSON.stringify({
           recipient_telegram_id: userId,
           selected_branch_id: null,
-          entered_value: num,
-          complaints: (complaintsByReminder[reminder.id] ?? "").trim() || null,
+          entered_value: enteredValue,
+          complaints,
         }),
+        idempotent: true,
       });
-      setBannerSuccess("Показатель и подтверждение отправлены создателю.");
-      await loadAll();
+      setSuccessMsg("Значение и подтверждение отправлены создателю.");
+      await refreshData();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Ошибка отправки значения");
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка отправки значения");
     } finally {
-      setSubmittingReminderId(null);
+      setSubmittingTask(false);
     }
   };
 
-  const waitingReminders = useMemo(
-    () => incomingReminders.filter((r) => r.status === "waiting"),
-    [incomingReminders]
-  );
-
-  const pendingOwnedReminders = useMemo(
-    () => ownedReminders.filter((r) => r.status === "waiting"),
-    [ownedReminders]
-  );
-
-  const answersCount = useMemo(
-    () => ownedReminders.filter((r) => r.status !== "waiting").length,
-    [ownedReminders]
-  );
-
-  const tasksBadgeCount = waitingReminders.length + pendingOwnedReminders.length;
+  const currentTask: Reminder | null = useMemo(() => {
+    if (!activeTaskId) return null;
+    return (
+      incomingReminders.find((r) => r.id === activeTaskId) ??
+      ownedReminders.find((r) => r.id === activeTaskId) ??
+      null
+    );
+  }, [activeTaskId, incomingReminders, ownedReminders]);
 
   return (
     <div className="container py-3" style={{ maxWidth: 680 }}>
-      {/* Верхнее меню из 3 кнопок */}
-      <ul className="nav nav-pills nav-fill bg-white p-1 rounded shadow-sm mb-3">
-        <li className="nav-item">
-          <button
-            type="button"
-            className={`nav-link ${activeTab === "create" ? "active" : ""}`}
-            onClick={() => setActiveTab("create")}
-          >
-            Создать
-          </button>
-        </li>
-        <li className="nav-item">
-          <button
-            type="button"
-            className={`nav-link ${activeTab === "answers" ? "active" : ""}`}
-            onClick={() => setActiveTab("answers")}
-          >
-            Ответы {answersCount > 0 ? `(${answersCount})` : ""}
-          </button>
-        </li>
-        <li className="nav-item">
-          <button
-            type="button"
-            className={`nav-link ${activeTab === "tasks" ? "active" : ""}`}
-            onClick={() => setActiveTab("tasks")}
-          >
-            Задачи {tasksBadgeCount > 0 ? `(${tasksBadgeCount})` : ""}
-          </button>
-        </li>
-      </ul>
+      {/* Главное меню */}
+      <nav className="nav nav-pills nav-fill bg-white p-1 rounded shadow-sm mb-3">
+        <button
+          type="button"
+          className={`nav-link ${!activeTaskId && menu === "create" ? "active" : ""}`}
+          onClick={() => {
+            setActiveTaskId(null);
+            setMenu("create");
+          }}
+        >
+          Создать напоминание
+        </button>
+        <button
+          type="button"
+          className={`nav-link ${!activeTaskId && menu === "tasks" ? "active" : ""}`}
+          onClick={() => {
+            setActiveTaskId(null);
+            setMenu("tasks");
+          }}
+        >
+          Мои задачи
+        </button>
+        <button
+          type="button"
+          className={`nav-link ${!activeTaskId && menu === "contacts" ? "active" : ""}`}
+          onClick={() => {
+            setActiveTaskId(null);
+            setMenu("contacts");
+          }}
+        >
+          Контакты
+        </button>
+      </nav>
 
-      {bannerError && (
+      {errorMsg && (
         <div className="alert alert-danger alert-dismissible py-2 small" role="alert">
-          {bannerError}
-          <button
-            type="button"
-            className="btn-close btn-sm"
-            onClick={() => setBannerError(null)}
-          />
+          {errorMsg}
+          <button type="button" className="btn-close btn-sm" onClick={() => setErrorMsg(null)} />
         </div>
       )}
 
-      {bannerSuccess && (
+      {successMsg && (
         <div className="alert alert-success alert-dismissible py-2 small" role="alert">
-          {bannerSuccess}
+          {successMsg}
           <button
             type="button"
             className="btn-close btn-sm"
-            onClick={() => setBannerSuccess(null)}
+            onClick={() => setSuccessMsg(null)}
           />
         </div>
       )}
 
-      {activeTab === "create" && (
+      {activeTaskId ? (
+        <TaskDetailPage
+          reminder={currentTask}
+          loading={loading}
+          submitting={submittingTask}
+          onBackToMenu={() => {
+            setActiveTaskId(null);
+            setMenu("tasks");
+          }}
+          onSubmitSimple={handleSubmitSimple}
+          onSubmitConditional={handleSubmitConditional}
+        />
+      ) : menu === "create" ? (
         <CreateTab
           contacts={contacts}
           creatingInvite={creatingInvite}
@@ -352,26 +356,20 @@ export function App() {
           onSetBranchesDraft={setBranchesDraft}
           onCreateReminder={(e) => void handleCreateReminder(e)}
         />
-      )}
-
-      {activeTab === "answers" && <AnswersTab ownedReminders={ownedReminders} />}
-
-      {activeTab === "tasks" && (
-        <TasksTab
-          waitingReminders={waitingReminders}
-          pendingOwnedReminders={pendingOwnedReminders}
-          highlightedReminderId={deepLinkReminderId}
-          enteredValueByReminder={enteredValueByReminder}
-          complaintsByReminder={complaintsByReminder}
-          submittingReminderId={submittingReminderId}
-          onChangeValue={(id, val) =>
-            setEnteredValueByReminder((prev) => ({ ...prev, [id]: val }))
-          }
-          onChangeComplaints={(id, val) =>
-            setComplaintsByReminder((prev) => ({ ...prev, [id]: val }))
-          }
-          onSubmitSimpleBranch={(rem, bId) => void handleSubmitSimpleBranch(rem, bId)}
-          onSubmitConditionalAnswer={(rem) => void handleSubmitConditionalAnswer(rem)}
+      ) : menu === "tasks" ? (
+        <MyTasksTab
+          incomingReminders={incomingReminders}
+          ownedReminders={ownedReminders}
+          onOpenTaskPage={(id) => setActiveTaskId(id)}
+        />
+      ) : (
+        <ContactsSection
+          contacts={contacts}
+          selectedContactId={selectedContactId}
+          creatingInvite={creatingInvite}
+          inviteInfo={inviteInfo}
+          onCreateInvite={() => void handleCreateInvite()}
+          onSelectContact={handleSelectContact}
         />
       )}
     </div>
