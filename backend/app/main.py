@@ -14,7 +14,16 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
 
@@ -73,9 +82,9 @@ class ContactModel(Base):
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    owner_telegram_id: Mapped[int] = mapped_column(nullable=False)
+    owner_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     display_name: Mapped[str] = mapped_column(Text, nullable=False)
-    recipient_telegram_id: Mapped[int] = mapped_column(nullable=False)
+    recipient_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -83,8 +92,8 @@ class ReminderModel(Base):
     __tablename__ = "reminders"
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    owner_telegram_id: Mapped[int] = mapped_column(nullable=False)
-    recipient_telegram_id: Mapped[int] = mapped_column(nullable=False)
+    owner_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recipient_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     recipient_name: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
