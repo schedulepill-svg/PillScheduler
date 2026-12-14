@@ -15,6 +15,8 @@ from app.routers.contacts import router as contacts_router
 from app.routers.cron import router as cron_router
 from app.routers.reminders import router as reminders_router
 
+DEFAULT_WEBAPP_ORIGIN = "https://pillscheduler.onrender.com"
+
 
 async def _ensure_schema_columns() -> None:
     statements = [
@@ -41,7 +43,7 @@ def _get_allowed_origins() -> list[str]:
     if env_origins:
         return [o.strip().rstrip("/") for o in env_origins.split(",") if o.strip()]
     return [
-        "https://pillscheduler.onrender.com",
+        DEFAULT_WEBAPP_ORIGIN,
         "http://localhost:5173",
     ]
 
@@ -67,16 +69,34 @@ app.include_router(contacts_router)
 app.include_router(reminders_router)
 
 docs_dir = Path(__file__).resolve().parents[2] / "docs"
-if docs_dir.is_dir():
-    assets_dir = docs_dir / "assets"
+docs_root = docs_dir.resolve()
+index_file = docs_root / "index.html"
+
+if docs_root.is_dir():
+    assets_dir = docs_root / "assets"
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str) -> FileResponse:
-        if full_path.startswith("api/"):
+        normalized = full_path.lstrip("/")
+        if normalized == "api" or normalized.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
-        candidate = (docs_dir / full_path).resolve()
-        if full_path and candidate.is_file() and str(candidate).startswith(str(docs_dir.resolve())):
-            return FileResponse(candidate)
-        return FileResponse(docs_dir / "index.html")
+
+        if normalized:
+            candidate = (docs_root / normalized).resolve()
+            if (
+                candidate.is_file()
+                and candidate.is_relative_to(docs_root)
+            ):
+                headers = (
+                    {"Cache-Control": "no-cache"}
+                    if candidate == index_file
+                    else {"Cache-Control": "public, max-age=31536000, immutable"}
+                )
+                return FileResponse(candidate, headers=headers)
+
+        if not index_file.is_file():
+            raise HTTPException(status_code=404, detail="Frontend bundle not found")
+
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
