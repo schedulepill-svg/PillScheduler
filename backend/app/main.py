@@ -433,9 +433,14 @@ async def create_contact_invite(
     if not bot_username:
         raise HTTPException(status_code=500, detail="BOT_USERNAME is not configured")
 
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    if not bot_token:
+        raise HTTPException(status_code=500, detail="BOT_TOKEN is not configured")
+
     now = _utcnow()
     expires_at = now + timedelta(days=7)
     token = uuid4().hex
+    invite_url = f"https://t.me/{bot_username}?start=invite_{token}"
 
     invite = ContactInviteModel(
         token=token,
@@ -447,9 +452,38 @@ async def create_contact_invite(
     db.add(invite)
     await db.commit()
 
+    message_text = (
+        "Ссылка-приглашение в PillScheduler (перешлите её человеку):\n"
+        f"{invite_url}"
+    )
+    reply_markup = {
+        "inline_keyboard": [
+            [{"text": "Открыть ссылку приглашения", "url": invite_url}]
+        ]
+    }
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "chat_id": owner_telegram_id,
+                    "text": message_text,
+                    "reply_markup": reply_markup,
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Failed to send invite link message to owner",
+                )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Telegram API error: {exc}") from exc
+
     return InviteCreateOut(
         token=token,
-        invite_url=f"https://t.me/{bot_username}?start=invite_{token}",
+        invite_url=invite_url,
         expires_at=expires_at,
     )
 
