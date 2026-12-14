@@ -43,9 +43,14 @@ def _engine_connect_args() -> dict[str, object]:
     args: dict[str, object] = {}
     if os.getenv("DB_DISABLE_STATEMENT_CACHE", "").strip() == "1":
         args["statement_cache_size"] = 0
+
     if os.getenv("DB_SSL", "1").strip() == "1":
-        ctx = ssl.create_default_context()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        if os.getenv("DB_SSL_VERIFY", "0").strip() != "1":
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
         args["ssl"] = ctx
+
     return args
 
 
