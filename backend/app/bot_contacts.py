@@ -108,7 +108,7 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
-                f"{API_BASE_URL}/api/contacts",
+                f"{API_BASE_URL}/api/contacts/invites/save",
                 json={
                     "owner_telegram_id": owner_id,
                     "recipient_telegram_id": recipient_id,

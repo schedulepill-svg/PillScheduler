@@ -1,4 +1,3 @@
-import type React from "react";
 import { styles } from "../styles";
 import type { Contact } from "../types";
 
@@ -10,30 +9,16 @@ export interface InviteLinkInfo {
 
 interface ContactsTabProps {
   contacts: Contact[];
-  contactName: string;
-  contactTgId: string;
-  savingContact: boolean;
   creatingInvite: boolean;
   inviteInfo: InviteLinkInfo | null;
-  onChangeContactName: (value: string) => void;
-  onChangeContactTgId: (value: string) => void;
-  onAddContact: (e: React.FormEvent) => void;
   onCreateInvite: () => void;
-  onPickContactForReminder: (contact: Contact) => void;
 }
 
 export function ContactsTab({
   contacts,
-  contactName,
-  contactTgId,
-  savingContact,
   creatingInvite,
   inviteInfo,
-  onChangeContactName,
-  onChangeContactTgId,
-  onAddContact,
   onCreateInvite,
-  onPickContactForReminder,
 }: ContactsTabProps) {
   const shareText = inviteInfo
     ? encodeURIComponent(`Приглашение в PillScheduler: ${inviteInfo.invite_url}`)
@@ -67,9 +52,9 @@ export function ContactsTab({
         </div>
 
         <p style={styles.mutedText}>
-          Нажмите «Пригласить», чтобы создать ссылку с кнопкой. Перешлите её человеку — после
-          нажатия кнопки вам в личку придёт сообщение с его данными и кнопкой «Сохранить в
-          контакты».
+          Нажмите «Пригласить» — бот отправит ссылку вам в личку, и она появится ниже. Перешлите её
+          человеку: когда он нажмёт кнопку в боте, вам в личку придёт сообщение с его данными и
+          кнопкой «Сохранить в контакты».
         </p>
 
         {inviteInfo && (
@@ -103,36 +88,6 @@ export function ContactsTab({
         )}
       </div>
 
-      <form style={styles.card} onSubmit={onAddContact}>
-        <h2 style={styles.cardTitle}>Добавить контакт вручную</h2>
-
-        <label style={styles.field}>
-          <span style={styles.label}>Имя (display_name)</span>
-          <input
-            type="text"
-            placeholder="Имя получателя"
-            value={contactName}
-            onChange={(e) => onChangeContactName(e.target.value)}
-            style={styles.input}
-          />
-        </label>
-
-        <label style={styles.field}>
-          <span style={styles.label}>Telegram ID (recipient_telegram_id)</span>
-          <input
-            type="number"
-            placeholder="123456789"
-            value={contactTgId}
-            onChange={(e) => onChangeContactTgId(e.target.value)}
-            style={styles.input}
-          />
-        </label>
-
-        <button type="submit" style={styles.primaryBtn} disabled={savingContact}>
-          {savingContact ? "Сохранение..." : "Сохранить контакт"}
-        </button>
-      </form>
-
       <div style={styles.card}>
         <h2 style={styles.cardTitle}>Список контактов ({contacts.length})</h2>
         {contacts.length === 0 ? (
@@ -145,13 +100,6 @@ export function ContactsTab({
                   <div style={styles.itemTitle}>{c.display_name}</div>
                   <div style={styles.mutedText}>ID: {c.recipient_telegram_id}</div>
                 </div>
-                <button
-                  type="button"
-                  style={styles.ghostBtn}
-                  onClick={() => onPickContactForReminder(c)}
-                >
-                  Выбрать для напоминания
-                </button>
               </div>
             ))}
           </div>

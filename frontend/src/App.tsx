@@ -8,42 +8,14 @@ import { styles } from "./styles";
 import type { BranchDraft, Contact, Reminder } from "./types";
 import { defaultBranchesDraft, toDatetimeLocalValue } from "./utils";
 
-interface TgPickedContact {
-  user_id?: number;
-  first_name?: string;
-  last_name?: string;
-  username?: string;
-  phone_number?: string;
-}
-
-type WebAppWithContactPicker = NonNullable<Window["Telegram"]>["WebApp"] & {
-  showContactPicker?: () => Promise<TgPickedContact | null>;
+type WebAppExt = NonNullable<Window["Telegram"]>["WebApp"] & {
   initDataUnsafe?: {
     user?: { id?: number };
-    start_param?: string;
   };
 };
 
-function formatTgContactName(c: TgPickedContact): string {
-  const fullName = [c.first_name, c.last_name].filter(Boolean).join(" ").trim();
-  if (fullName) return fullName;
-  if (c.username) return `@${c.username}`;
-  if (c.user_id) return `TG ${c.user_id}`;
-  return "";
-}
-
-function parseStartParamContact(startParam?: string): { id?: number; name?: string } | null {
-  if (!startParam) return null;
-  const match = startParam.match(/^(?:contact_)?(\d+)(?:_(.+))?$/i);
-  if (!match) return null;
-  const parsedId = Number(match[1]);
-  if (!Number.isSafeInteger(parsedId) || parsedId <= 0) return null;
-  const decodedName = match[2] ? decodeURIComponent(match[2]).replace(/\+/g, " ").trim() : undefined;
-  return { id: parsedId, name: decodedName || undefined };
-}
-
 export default function App() {
-  const webApp = window.Telegram?.WebApp as WebAppWithContactPicker | undefined;
+  const webApp = window.Telegram?.WebApp as WebAppExt | undefined;
   const tgUserId = webApp?.initDataUnsafe?.user?.id;
   const initialId = tgUserId && Number.isFinite(tgUserId) ? String(tgUserId) : "100001";
 
@@ -67,9 +39,6 @@ export default function App() {
   const [enteredValueByReminder, setEnteredValueByReminder] = useState<Record<string, string>>({});
   const [submittingReminderId, setSubmittingReminderId] = useState<string | null>(null);
 
-  const [contactName, setContactName] = useState<string>("");
-  const [contactTgId, setContactTgId] = useState<string>("");
-  const [savingContact, setSavingContact] = useState<boolean>(false);
   const [creatingInvite, setCreatingInvite] = useState<boolean>(false);
   const [inviteInfo, setInviteInfo] = useState<InviteLinkInfo | null>(null);
 
@@ -153,38 +122,6 @@ export default function App() {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
 
-  const saveContactToBackend = useCallback(
-    async (displayName: string, tgId: number, applyToReminderForm = false) => {
-      const created = await apiRequest<Contact>("/api/contacts", {
-        method: "POST",
-        idempotent: true,
-        body: JSON.stringify({
-          owner_telegram_id: currentTelegramId,
-          display_name: displayName.trim(),
-          recipient_telegram_id: tgId,
-        }),
-      });
-      setContacts((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
-      if (applyToReminderForm) {
-        setSelectedContactId(created.id);
-        setRecipientName(created.display_name);
-        setRecipientTgId(String(created.recipient_telegram_id));
-      }
-      return created;
-    },
-    [currentTelegramId]
-  );
-
-  useEffect(() => {
-    const parsed = parseStartParamContact(webApp?.initDataUnsafe?.start_param);
-    if (parsed?.id) {
-      setRecipientTgId(String(parsed.id));
-      if (parsed.name) {
-        setRecipientName(parsed.name);
-      }
-    }
-  }, [webApp]);
-
   const handleCreateInvite = async () => {
     setBannerError(null);
     setBannerNotice(null);
@@ -198,55 +135,11 @@ export default function App() {
         }
       );
       setInviteInfo(created);
-      setBannerNotice("Ссылка приглашения создана. Перешлите её получателю.");
+      setBannerNotice("Ссылка приглашения отправлена вам в личку от бота и показана ниже.");
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Не удалось создать приглашение");
     } finally {
       setCreatingInvite(false);
-    }
-  };
-
-  const handlePickFromTelegram = async (applyToReminderForm = false) => {
-    setBannerError(null);
-    setBannerNotice(null);
-    if (typeof webApp?.showContactPicker !== "function") {
-      setActiveTab("contacts");
-      setBannerNotice(
-        "Используйте кнопку «Пригласить» во вкладке «Контакты» или введите данные вручную."
-      );
-      return;
-    }
-
-    try {
-      const picked = await webApp.showContactPicker();
-      if (!picked) {
-        setBannerNotice("Выбор контакта в Telegram отменён.");
-        return;
-      }
-
-      const pickedName = formatTgContactName(picked);
-      if (pickedName) {
-        setContactName(pickedName);
-        if (applyToReminderForm) setRecipientName(pickedName);
-      }
-
-      if (picked.user_id && Number.isSafeInteger(picked.user_id) && picked.user_id > 0) {
-        setContactTgId(String(picked.user_id));
-        if (applyToReminderForm) setRecipientTgId(String(picked.user_id));
-
-        const saved = await saveContactToBackend(
-          pickedName || `TG ${picked.user_id}`,
-          picked.user_id,
-          applyToReminderForm
-        );
-        setBannerNotice(
-          `Контакт «${saved.display_name}» (${saved.recipient_telegram_id}) выбран и сохранён.`
-        );
-      }
-    } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : "Не удалось открыть выбор контакта в Telegram"
-      );
     }
   };
 
@@ -256,34 +149,6 @@ export default function App() {
     if (found) {
       setRecipientName(found.display_name);
       setRecipientTgId(String(found.recipient_telegram_id));
-    }
-  };
-
-  const handleAddContact = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBannerError(null);
-    setBannerNotice(null);
-
-    const parsedTg = Number(contactTgId.trim());
-    if (!contactName.trim()) {
-      setBannerError("Укажите имя контакта (display_name).");
-      return;
-    }
-    if (!Number.isSafeInteger(parsedTg) || parsedTg <= 0) {
-      setBannerError("Укажите корректный числовой Telegram ID получателя.");
-      return;
-    }
-
-    setSavingContact(true);
-    try {
-      const created = await saveContactToBackend(contactName.trim(), parsedTg, false);
-      setContactName("");
-      setContactTgId("");
-      setBannerNotice(`Контакт «${created.display_name}» сохранён.`);
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Не удалось сохранить контакт");
-    } finally {
-      setSavingContact(false);
     }
   };
 
@@ -474,13 +339,6 @@ export default function App() {
             >
               {loadingData ? "Обновление..." : "Обновить данные"}
             </button>
-            <button
-              type="button"
-              style={styles.ghostBtn}
-              onClick={() => void handlePickFromTelegram(activeTab === "owner")}
-            >
-              Выбрать контакт из TG
-            </button>
           </div>
         </div>
 
@@ -571,21 +429,9 @@ export default function App() {
       {activeTab === "contacts" && (
         <ContactsTab
           contacts={contacts}
-          contactName={contactName}
-          contactTgId={contactTgId}
-          savingContact={savingContact}
           creatingInvite={creatingInvite}
           inviteInfo={inviteInfo}
-          onChangeContactName={setContactName}
-          onChangeContactTgId={setContactTgId}
-          onAddContact={(e) => void handleAddContact(e)}
           onCreateInvite={() => void handleCreateInvite()}
-          onPickContactForReminder={(c) => {
-            setSelectedContactId(c.id);
-            setRecipientName(c.display_name);
-            setRecipientTgId(String(c.recipient_telegram_id));
-            setActiveTab("owner");
-          }}
         />
       )}
     </div>

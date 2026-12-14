@@ -148,12 +148,6 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 # --- Pydantic schemas ---
 
 
-class ContactCreate(BaseModel):
-    owner_telegram_id: int
-    display_name: str = Field(min_length=1)
-    recipient_telegram_id: int
-
-
 class ContactOut(BaseModel):
     id: UUID
     owner_telegram_id: int
@@ -174,6 +168,12 @@ class InviteAcceptPayload(BaseModel):
     token: str
     respondent_telegram_id: int
     respondent_name: str = Field(min_length=1)
+
+
+class InviteSaveContactPayload(BaseModel):
+    owner_telegram_id: int
+    recipient_telegram_id: int
+    display_name: str = Field(min_length=1)
 
 
 class BranchCreate(BaseModel):
@@ -387,39 +387,6 @@ async def list_contacts(
     return list(res.scalars().all())
 
 
-@app.post("/api/contacts", response_model=ContactOut, status_code=201)
-async def create_or_update_contact(
-    payload: ContactCreate,
-    tg_user_id: int | None = Depends(verify_telegram_user),
-    db: AsyncSession = Depends(get_db),
-) -> ContactModel:
-    if tg_user_id is not None and tg_user_id != payload.owner_telegram_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    stmt = select(ContactModel).where(
-        ContactModel.owner_telegram_id == payload.owner_telegram_id,
-        ContactModel.recipient_telegram_id == payload.recipient_telegram_id,
-    )
-    existing = (await db.execute(stmt)).scalar_one_or_none()
-    if existing:
-        existing.display_name = payload.display_name.strip()
-        await db.commit()
-        await db.refresh(existing)
-        return existing
-
-    contact = ContactModel(
-        id=uuid4(),
-        owner_telegram_id=payload.owner_telegram_id,
-        display_name=payload.display_name.strip(),
-        recipient_telegram_id=payload.recipient_telegram_id,
-        created_at=_utcnow(),
-    )
-    db.add(contact)
-    await db.commit()
-    await db.refresh(contact)
-    return contact
-
-
 @app.post("/api/contacts/invites", response_model=InviteCreateOut, status_code=201)
 async def create_contact_invite(
     owner_telegram_id: int = Query(...),
@@ -541,6 +508,35 @@ async def accept_contact_invite(
         raise HTTPException(status_code=502, detail=f"Telegram API error: {exc}") from exc
 
     return {"status": "sent_to_owner"}
+
+
+@app.post("/api/contacts/invites/save", response_model=ContactOut, status_code=201)
+async def save_contact_from_invite(
+    payload: InviteSaveContactPayload,
+    db: AsyncSession = Depends(get_db),
+) -> ContactModel:
+    stmt = select(ContactModel).where(
+        ContactModel.owner_telegram_id == payload.owner_telegram_id,
+        ContactModel.recipient_telegram_id == payload.recipient_telegram_id,
+    )
+    existing = (await db.execute(stmt)).scalar_one_or_none()
+    if existing:
+        existing.display_name = payload.display_name.strip()
+        await db.commit()
+        await db.refresh(existing)
+        return existing
+
+    contact = ContactModel(
+        id=uuid4(),
+        owner_telegram_id=payload.owner_telegram_id,
+        display_name=payload.display_name.strip(),
+        recipient_telegram_id=payload.recipient_telegram_id,
+        created_at=_utcnow(),
+    )
+    db.add(contact)
+    await db.commit()
+    await db.refresh(contact)
+    return contact
 
 
 @app.get("/api/reminders/incoming", response_model=list[ReminderOut])
