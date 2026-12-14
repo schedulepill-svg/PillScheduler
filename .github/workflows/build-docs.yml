@@ -1,4 +1,4 @@
-﻿name: Build PillScheduler to docs
+﻿name: Build PillScheduler
 
 on:
   push:
@@ -28,6 +28,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - env:
+          VITE_API_BASE_URL: https://pillscheduler.onrender.com
           VITE_API_URL: https://pillscheduler.onrender.com
         run: npm run build
       - working-directory: .
@@ -36,6 +37,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs
           if ! git diff --staged --quiet; then
-            git commit -m "chore(docs): build PillScheduler"
+            git commit -m "chore(docs): build PillScheduler for Render backend"
             git push origin main
           fi

@@ -15,6 +15,8 @@ from app.services.telegram import send_telegram_message
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
+DEFAULT_WEBAPP_URL = "https://pillscheduler.onrender.com"
+
 
 async def _mark_expired_if_needed(db: AsyncSession, reminders: list[ReminderModel]) -> None:
     now = utcnow()
@@ -27,14 +29,17 @@ async def _mark_expired_if_needed(db: AsyncSession, reminders: list[ReminderMode
         await db.commit()
 
 
+def _resolve_webapp_url() -> str:
+    raw = (os.getenv("WEBAPP_URL") or DEFAULT_WEBAPP_URL).strip()
+    return raw.rstrip("/")
+
+
 async def _send_reminder_prompt(reminder: ReminderModel) -> bool:
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if not bot_token:
         return False
 
-    webapp_url = os.getenv(
-        "WEBAPP_URL", "https://schedulepill-svg.github.io/PillScheduler/"
-    ).strip()
+    webapp_url = _resolve_webapp_url()
     sep = "&" if "?" in webapp_url else "?"
     target_url = f"{webapp_url}{sep}reminder_id={reminder.id}"
 
@@ -65,13 +70,16 @@ async def _send_reminder_prompt(reminder: ReminderModel) -> bool:
         return False
 
 
+def _has_numeric_conditions(reminder: ReminderModel) -> bool:
+    return bool(reminder.allow_manual_number) or any(
+        b.min_value is not None or b.max_value is not None for b in reminder.branches
+    )
+
+
 def _build_owner_report(reminder: ReminderModel, complaints: str | None) -> str:
     chosen = next(
         (b for b in reminder.branches if str(b.id) == reminder.selected_branch_id),
         None,
-    )
-    has_conditions = reminder.allow_manual_number or any(
-        b.min_value is not None or b.max_value is not None for b in reminder.branches
     )
 
     lines = [
@@ -79,11 +87,11 @@ def _build_owner_report(reminder: ReminderModel, complaints: str | None) -> str:
         f"Контакт: {reminder.recipient_name} ({reminder.recipient_telegram_id})",
     ]
 
-    if has_conditions:
+    if _has_numeric_conditions(reminder):
         if reminder.entered_value is not None:
             lines.append(f"Введённое значение: {reminder.entered_value}")
         if chosen:
-            lines.append(f"Подтверждено по условию: {chosen.user_reply}")
+            lines.append(f"Подтверждено по условию: {chosen.user_reply or chosen.label}")
     else:
         if chosen:
             lines.append(f"Статус: {chosen.label}")
@@ -146,7 +154,11 @@ async def create_reminder(
     now = utcnow()
     raw_remind_at = getattr(payload, "remind_at", None)
     remind_at_dt = normalize_dt(raw_remind_at) if raw_remind_at is not None else now
-    is_due_now = remind_at_dt <= now
+    deadline_dt = normalize_dt(payload.deadline_at)
+    if deadline_dt <= remind_at_dt:
+        raise HTTPException(
+            status_code=400, detail="deadline_at must be later than remind_at"
+        )
 
     reminder_id = uuid4()
     reminder = ReminderModel(
@@ -157,7 +169,7 @@ async def create_reminder(
         title=payload.title.strip(),
         remind_at=remind_at_dt,
         notified_at=None,
-        deadline_at=normalize_dt(payload.deadline_at),
+        deadline_at=deadline_dt,
         allow_manual_number=payload.allow_manual_number,
         status="waiting",
         selected_branch_id=None,
@@ -191,7 +203,7 @@ async def create_reminder(
     )
     created = (await db.execute(stmt)).scalar_one()
 
-    if is_due_now:
+    if remind_at_dt <= now:
         sent = await _send_reminder_prompt(created)
         if sent:
             created.notified_at = utcnow()
