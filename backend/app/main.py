@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -50,6 +50,19 @@ def _get_allowed_origins() -> list[str]:
 
 app = FastAPI(title="PillScheduler API", lifespan=lifespan)
 
+
+@app.middleware("http")
+async def log_preflight_origin(request: Request, call_next):
+    if request.method == "OPTIONS":
+        print(
+            f"[CORS-DEBUG] path={request.url.path} "
+            f"origin={request.headers.get('origin')} "
+            f"acrm={request.headers.get('access-control-request-method')}",
+            flush=True,
+        )
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_get_allowed_origins(),
@@ -77,7 +90,7 @@ if docs_root.is_dir():
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_spa(full_path: str) -> FileResponse:
         normalized = full_path.lstrip("/")
         if normalized == "api" or normalized.startswith("api/"):
@@ -85,10 +98,7 @@ if docs_root.is_dir():
 
         if normalized:
             candidate = (docs_root / normalized).resolve()
-            if (
-                candidate.is_file()
-                and candidate.is_relative_to(docs_root)
-            ):
+            if candidate.is_file() and candidate.is_relative_to(docs_root):
                 headers = (
                     {"Cache-Control": "no-cache"}
                     if candidate == index_file
