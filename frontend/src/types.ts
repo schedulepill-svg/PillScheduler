@@ -1,4 +1,5 @@
-export type ReminderStatus = "waiting" | "answered" | "expired";
+export const API_URL: string =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || "";
 
 export interface Contact {
   id: string;
@@ -10,7 +11,7 @@ export interface Contact {
 
 export interface ReminderBranch {
   id: string;
-  reminder_id?: string;
+  reminder_id: string;
   branch_key: string;
   sort_order: number;
   label: string;
@@ -26,9 +27,11 @@ export interface Reminder {
   recipient_telegram_id: number;
   recipient_name: string;
   title: string;
+  remind_at?: string;
+  notified_at?: string | null;
   deadline_at: string;
   allow_manual_number: boolean;
-  status: ReminderStatus;
+  status: "waiting" | "answered" | "expired";
   selected_branch_id: string | null;
   entered_value: number | null;
   answered_at: string | null;
@@ -46,6 +49,36 @@ export interface BranchDraft {
   report_note: string;
 }
 
-export const API_URL =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ||
-  "https://pillscheduler.onrender.com";
+export interface BranchCreatePayload {
+  branch_key: string;
+  sort_order: number;
+  label: string;
+  min_value: number | null;
+  max_value: number | null;
+  user_reply: string;
+  report_note: string;
+}
+
+export interface CreateReminderPayload {
+  owner_telegram_id: number;
+  recipient_telegram_id: number;
+  recipient_name: string;
+  title: string;
+  remind_at?: string;
+  deadline_at: string;
+  allow_manual_number: boolean;
+  branches: BranchCreatePayload[];
+}
+
+export interface AnswerReminderPayload {
+  recipient_telegram_id: number;
+  selected_branch_id: string | null;
+  entered_value: number | null;
+  complaints?: string | null;
+}
+
+export interface InviteLinkInfo {
+  token: string;
+  invite_url: string;
+  expires_at: string;
+}

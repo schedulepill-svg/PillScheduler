@@ -8,6 +8,7 @@ declare global {
         expand: () => void;
         initData?: string;
         initDataUnsafe?: {
+          start_param?: string;
           user?: {
             id?: number;
             first_name?: string;
@@ -15,9 +16,16 @@ declare global {
             username?: string;
           };
         };
+        openTelegramLink?: (url: string) => void;
       };
     };
   }
+}
+
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+  idempotent?: boolean;
+  retries?: number;
 }
 
 function createIdempotencyKey(): string {
@@ -27,13 +35,30 @@ function createIdempotencyKey(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function buildUrl(baseUrl: string, path: string): string {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { timeoutMs?: number; idempotent?: boolean } = {}
+  options: ApiRequestOptions = {}
 ): Promise<T> {
-  const { timeoutMs = 9000, idempotent = false, headers: rawHeaders, ...rest } = options;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const {
+    timeoutMs = 9000,
+    idempotent = false,
+    retries,
+    headers: rawHeaders,
+    ...rest
+  } = options;
+
+  const method = (rest.method ?? "GET").toUpperCase();
+  const canRetry = retries ?? (method === "GET" || idempotent ? 1 : 0);
 
   const headers = new Headers(rawHeaders);
   if (rest.body && !headers.has("Content-Type")) {
@@ -44,41 +69,69 @@ export async function apiRequest<T>(
   if (initData) {
     headers.set("X-Telegram-Init-Data", initData);
   }
+
   if (idempotent && !headers.has("Idempotency-Key")) {
     headers.set("Idempotency-Key", createIdempotencyKey());
   }
 
-  try {
-    const res = await fetch(`${API_URL}${path}`, {
-      ...rest,
-      headers,
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
-      try {
-        const errBody = await res.json();
-        if (errBody?.detail) {
-          detail =
-            typeof errBody.detail === "string"
-              ? errBody.detail
-              : JSON.stringify(errBody.detail);
+  const url = buildUrl(API_URL, path);
+
+  for (let attempt = 0; attempt <= canRetry; attempt++) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(url, {
+        ...rest,
+        method,
+        headers,
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const errBody = await res.json();
+          if (errBody && typeof errBody === "object" && "detail" in errBody) {
+            const rawDetail = (errBody as { detail?: unknown }).detail;
+            detail =
+              typeof rawDetail === "string" ? rawDetail : JSON.stringify(rawDetail);
+          }
+        } catch {
+          // ответ без валидного JSON
         }
-      } catch {
-        // ignore non-json error body
+        throw new Error(detail);
       }
-      throw new Error(detail);
+
+      if (res.status === 204) {
+        return undefined as T;
+      }
+
+      const text = await res.text();
+      if (!text) {
+        return undefined as T;
+      }
+      return JSON.parse(text) as T;
+    } catch (err) {
+      window.clearTimeout(timer);
+
+      if (controller.signal.aborted) {
+        throw new Error(
+          "Превышено время ожидания ответа от сервера (возможно, Render просыпается)"
+        );
+      }
+
+      const isNetworkError = err instanceof TypeError;
+      if (isNetworkError && attempt < canRetry) {
+        await sleep(350 * (attempt + 1));
+        continue;
+      }
+
+      throw err instanceof Error ? err : new Error("Неизвестная ошибка запроса");
+    } finally {
+      window.clearTimeout(timer);
     }
-    if (res.status === 204) {
-      return undefined as T;
-    }
-    return (await res.json()) as T;
-  } catch (err) {
-    if (controller.signal.aborted) {
-      throw new Error("Превышено время ожидания ответа от сервера (возможно, Render просыпается)");
-    }
-    throw err instanceof Error ? err : new Error("Неизвестная ошибка запроса");
-  } finally {
-    window.clearTimeout(timer);
   }
+
+  throw new Error("Неизвестная ошибка запроса");
 }
