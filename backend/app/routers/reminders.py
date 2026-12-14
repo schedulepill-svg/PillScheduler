@@ -1,6 +1,8 @@
+import os
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -9,6 +11,7 @@ from app.db import get_db
 from app.models import ReminderBranchModel, ReminderModel
 from app.schemas import AnswerPayload, ReminderCreate, ReminderOut
 from app.security import normalize_dt, utcnow, verify_telegram_user
+from app.services.telegram import send_telegram_message
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
@@ -22,6 +25,73 @@ async def _mark_expired_if_needed(db: AsyncSession, reminders: list[ReminderMode
             changed = True
     if changed:
         await db.commit()
+
+
+async def _send_reminder_prompt(reminder: ReminderModel) -> bool:
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    if not bot_token:
+        return False
+
+    webapp_url = os.getenv(
+        "WEBAPP_URL", "https://schedulepill-svg.github.io/PillScheduler/"
+    ).strip()
+    sep = "&" if "?" in webapp_url else "?"
+    target_url = f"{webapp_url}{sep}reminder_id={reminder.id}"
+
+    reply_markup = {
+        "inline_keyboard": [
+            [{"text": "Отметить действие", "web_app": {"url": target_url}}]
+        ]
+    }
+    deadline_str = normalize_dt(reminder.deadline_at).strftime("%d.%m.%Y %H:%M UTC")
+    text = (
+        f"Напоминание: {reminder.title}\n"
+        f"Отметьте выполнение до {deadline_str}"
+    )
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "chat_id": reminder.recipient_telegram_id,
+                    "text": text,
+                    "reply_markup": reply_markup,
+                },
+            )
+            return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _build_owner_report(reminder: ReminderModel, complaints: str | None) -> str:
+    chosen = next(
+        (b for b in reminder.branches if str(b.id) == reminder.selected_branch_id),
+        None,
+    )
+    has_conditions = reminder.allow_manual_number or any(
+        b.min_value is not None or b.max_value is not None for b in reminder.branches
+    )
+
+    lines = [
+        f"PillScheduler — отметка: {reminder.title}",
+        f"Контакт: {reminder.recipient_name} ({reminder.recipient_telegram_id})",
+    ]
+
+    if has_conditions:
+        if reminder.entered_value is not None:
+            lines.append(f"Введённое значение: {reminder.entered_value}")
+        if chosen:
+            lines.append(f"Подтверждено по условию: {chosen.user_reply}")
+    else:
+        if chosen:
+            lines.append(f"Статус: {chosen.label}")
+
+    if complaints and complaints.strip():
+        lines.append(f"Жалобы: {complaints.strip()}")
+
+    return "\n".join(lines)
 
 
 @router.get("/incoming", response_model=list[ReminderOut])
@@ -74,6 +144,10 @@ async def create_reminder(
         raise HTTPException(status_code=403, detail="Forbidden")
 
     now = utcnow()
+    raw_remind_at = getattr(payload, "remind_at", None)
+    remind_at_dt = normalize_dt(raw_remind_at) if raw_remind_at is not None else now
+    is_due_now = remind_at_dt <= now
+
     reminder_id = uuid4()
     reminder = ReminderModel(
         id=reminder_id,
@@ -81,6 +155,8 @@ async def create_reminder(
         recipient_telegram_id=payload.recipient_telegram_id,
         recipient_name=payload.recipient_name.strip(),
         title=payload.title.strip(),
+        remind_at=remind_at_dt,
+        notified_at=None,
         deadline_at=normalize_dt(payload.deadline_at),
         allow_manual_number=payload.allow_manual_number,
         status="waiting",
@@ -113,7 +189,16 @@ async def create_reminder(
         .options(selectinload(ReminderModel.branches))
         .where(ReminderModel.id == reminder_id)
     )
-    return (await db.execute(stmt)).scalar_one()
+    created = (await db.execute(stmt)).scalar_one()
+
+    if is_due_now:
+        sent = await _send_reminder_prompt(created)
+        if sent:
+            created.notified_at = utcnow()
+            await db.commit()
+            created = (await db.execute(stmt)).scalar_one()
+
+    return created
 
 
 @router.post("/{reminder_id}/answer", response_model=ReminderOut)
@@ -145,16 +230,23 @@ async def answer_reminder(
         raise HTTPException(status_code=409, detail="Reminder deadline has expired")
 
     if reminder.status != "waiting":
-        raise HTTPException(status_code=409, detail=f"Reminder status is already '{reminder.status}'")
+        raise HTTPException(
+            status_code=409, detail=f"Reminder status is already '{reminder.status}'"
+        )
 
     chosen_branch: ReminderBranchModel | None = None
     if payload.selected_branch_id:
         for b in reminder.branches:
-            if str(b.id) == payload.selected_branch_id or b.branch_key == payload.selected_branch_id:
+            if (
+                str(b.id) == payload.selected_branch_id
+                or b.branch_key == payload.selected_branch_id
+            ):
                 chosen_branch = b
                 break
         if not chosen_branch:
-            raise HTTPException(status_code=400, detail="Selected branch does not belong to reminder")
+            raise HTTPException(
+                status_code=400, detail="Selected branch does not belong to reminder"
+            )
 
     if chosen_branch is None and payload.entered_value is not None:
         sorted_branches = sorted(reminder.branches, key=lambda b: b.sort_order)
@@ -185,10 +277,18 @@ async def answer_reminder(
                 detail=f"Value must be <= {chosen_branch.max_value}",
             )
 
-    reminder.selected_branch_id = str(chosen_branch.id) if chosen_branch else payload.selected_branch_id
+    reminder.selected_branch_id = (
+        str(chosen_branch.id) if chosen_branch else payload.selected_branch_id
+    )
     reminder.entered_value = payload.entered_value
     reminder.answered_at = now
     reminder.status = "answered"
+
+    complaints = getattr(payload, "complaints", None)
+    report_text = _build_owner_report(reminder, complaints)
+    sent = await send_telegram_message(reminder.owner_telegram_id, report_text)
+    if sent:
+        reminder.report_sent = True
 
     await db.commit()
     return (await db.execute(stmt)).scalar_one()
