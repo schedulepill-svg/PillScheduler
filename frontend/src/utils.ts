@@ -1,0 +1,49 @@
+import type { BranchDraft } from "./types";
+
+export function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+export function formatDateTime(iso: string | null): string {
+  if (!iso) return "—";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function defaultBranchesDraft(): BranchDraft[] {
+  return [
+    {
+      branch_key: "taken",
+      label: "Принял вовремя",
+      min_value: "",
+      max_value: "",
+      user_reply: "Отлично, приём зафиксирован.",
+      report_note: "Принято по расписанию",
+    },
+    {
+      branch_key: "dose_value",
+      label: "Указать значение / дозу",
+      min_value: "0",
+      max_value: "500",
+      user_reply: "Значение записано, спасибо.",
+      report_note: "Указано числовое значение",
+    },
+    {
+      branch_key: "skipped",
+      label: "Пропустил / отложил",
+      min_value: "",
+      max_value: "",
+      user_reply: "Понял, отмечено как пропуск/перенос.",
+      report_note: "Приём не подтверждён",
+    },
+  ];
+}

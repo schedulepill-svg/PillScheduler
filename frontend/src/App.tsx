@@ -1,80 +1,458 @@
-﻿import { useEffect, useState } from "react";
-
-declare global {
-  interface Window {
-    Telegram?: {
-      WebApp?: {
-        ready: () => void;
-        expand: () => void;
-        initData?: string;
-      };
-    };
-  }
-}
-
-const API_URL =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ||
-  "https://pillscheduler.onrender.com";
-
-async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 8000): Promise<T> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
-  const headers = new Headers(init?.headers);
-  const initData = window.Telegram?.WebApp?.initData;
-  if (initData) {
-    headers.set("X-Telegram-Init-Data", initData);
-  }
-
-  try {
-    const res = await fetch(`${API_URL}${path}`, {
-      ...init,
-      headers,
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    return (await res.json()) as T;
-  } catch (err) {
-    if (controller.signal.aborted) {
-      throw new Error("таймаут (возможно, Render просыпается)");
-    }
-    throw err;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-interface HealthResponse {
-  status?: string;
-}
+﻿import type React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiRequest } from "./api";
+import { ContactsTab } from "./components/ContactsTab";
+import { OwnerTab } from "./components/OwnerTab";
+import { RecipientTab } from "./components/RecipientTab";
+import { styles } from "./styles";
+import type { BranchDraft, Contact, Reminder } from "./types";
+import { defaultBranchesDraft, toDatetimeLocalValue } from "./utils";
 
 export default function App() {
-  const [status, setStatus] = useState("Проверка API...");
+  const tgUserId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+  const initialId = tgUserId && Number.isFinite(tgUserId) ? String(tgUserId) : "100001";
+
+  const [activeTab, setActiveTab] = useState<"recipient" | "owner" | "contacts">("recipient");
+  const [telegramIdInput, setTelegramIdInput] = useState<string>(initialId);
+  const currentTelegramId = useMemo(() => {
+    const parsed = Number(telegramIdInput.trim());
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 100001;
+  }, [telegramIdInput]);
+
+  const [apiHealth, setApiHealth] = useState<string>("проверка...");
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [loadingData, setLoadingData] = useState<boolean>(false);
+
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [incomingReminders, setIncomingReminders] = useState<Reminder[]>([]);
+  const [ownedReminders, setOwnedReminders] = useState<Reminder[]>([]);
+
+  const [selectedBranchByReminder, setSelectedBranchByReminder] = useState<Record<string, string>>({});
+  const [enteredValueByReminder, setEnteredValueByReminder] = useState<Record<string, string>>({});
+  const [submittingReminderId, setSubmittingReminderId] = useState<string | null>(null);
+
+  const [contactName, setContactName] = useState<string>("");
+  const [contactTgId, setContactTgId] = useState<string>("");
+  const [savingContact, setSavingContact] = useState<boolean>(false);
+
+  const [selectedContactId, setSelectedContactId] = useState<string>("");
+  const [recipientName, setRecipientName] = useState<string>("");
+  const [recipientTgId, setRecipientTgId] = useState<string>(initialId);
+  const [title, setTitle] = useState<string>("");
+  const [deadlineLocal, setDeadlineLocal] = useState<string>(() =>
+    toDatetimeLocalValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
+  );
+  const [allowManualNumber, setAllowManualNumber] = useState<boolean>(false);
+  const [branchesDraft, setBranchesDraft] = useState<BranchDraft[]>(defaultBranchesDraft);
+  const [creatingReminder, setCreatingReminder] = useState<boolean>(false);
 
   useEffect(() => {
     window.Telegram?.WebApp?.ready();
     window.Telegram?.WebApp?.expand();
-
-    let active = true;
-    apiFetch<HealthResponse>("/health")
-      .then((d) => {
-        if (active) setStatus(`API: ${d?.status ?? "ok"}`);
-      })
-      .catch((e: Error) => {
-        if (active) setStatus(`Ошибка API: ${e.message}`);
-      });
-
-    return () => {
-      active = false;
-    };
   }, []);
 
+  const checkHealth = useCallback(async () => {
+    try {
+      const data = await apiRequest<{ status?: string }>("/health", { timeoutMs: 8000 });
+      setApiHealth(data?.status ?? "ok");
+    } catch (err) {
+      setApiHealth(`offline (${err instanceof Error ? err.message : "error"})`);
+    }
+  }, []);
+
+  const loadWorkspaceData = useCallback(async () => {
+    setLoadingData(true);
+    setBannerError(null);
+
+    const results = await Promise.allSettled([
+      apiRequest<Contact[]>(`/api/contacts?owner_telegram_id=${currentTelegramId}`),
+      apiRequest<Reminder[]>(`/api/reminders/incoming?recipient_telegram_id=${currentTelegramId}`),
+      apiRequest<Reminder[]>(`/api/reminders/owned?owner_telegram_id=${currentTelegramId}`),
+    ]);
+
+    const errors: string[] = [];
+
+    if (results[0].status === "fulfilled") {
+      setContacts(results[0].value ?? []);
+    } else {
+      errors.push(`Контакты: ${results[0].reason?.message ?? "ошибка"}`);
+    }
+
+    if (results[1].status === "fulfilled") {
+      const list = results[1].value ?? [];
+      setIncomingReminders(list);
+      setSelectedBranchByReminder((prev) => {
+        const next = { ...prev };
+        for (const r of list) {
+          if (!next[r.id] && r.branches.length > 0) {
+            const sorted = [...r.branches].sort((a, b) => a.sort_order - b.sort_order);
+            next[r.id] = r.selected_branch_id ?? sorted[0].id;
+          }
+        }
+        return next;
+      });
+    } else {
+      errors.push(`Входящие: ${results[1].reason?.message ?? "ошибка"}`);
+    }
+
+    if (results[2].status === "fulfilled") {
+      setOwnedReminders(results[2].value ?? []);
+    } else {
+      errors.push(`Созданные: ${results[2].reason?.message ?? "ошибка"}`);
+    }
+
+    if (errors.length > 0) {
+      setBannerError(errors.join(" • "));
+    }
+    setLoadingData(false);
+  }, [currentTelegramId]);
+
+  useEffect(() => {
+    void checkHealth();
+  }, [checkHealth]);
+
+  useEffect(() => {
+    void loadWorkspaceData();
+  }, [loadWorkspaceData]);
+
+  const handleSelectContact = (contactId: string) => {
+    setSelectedContactId(contactId);
+    const found = contacts.find((c) => c.id === contactId);
+    if (found) {
+      setRecipientName(found.display_name);
+      setRecipientTgId(String(found.recipient_telegram_id));
+    }
+  };
+
+  const handleAddContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerNotice(null);
+
+    const parsedTg = Number(contactTgId.trim());
+    if (!contactName.trim()) {
+      setBannerError("Укажите имя контакта (display_name).");
+      return;
+    }
+    if (!Number.isSafeInteger(parsedTg) || parsedTg <= 0) {
+      setBannerError("Укажите корректный числовой Telegram ID получателя.");
+      return;
+    }
+
+    setSavingContact(true);
+    try {
+      const created = await apiRequest<Contact>("/api/contacts", {
+        method: "POST",
+        idempotent: true,
+        body: JSON.stringify({
+          owner_telegram_id: currentTelegramId,
+          display_name: contactName.trim(),
+          recipient_telegram_id: parsedTg,
+        }),
+      });
+      setContacts((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+      setContactName("");
+      setContactTgId("");
+      setBannerNotice(`Контакт «${created.display_name}» сохранён.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Не удалось сохранить контакт");
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
+  const updateBranchDraft = (idx: number, field: keyof BranchDraft, value: string) => {
+    setBranchesDraft((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const addBranchDraft = () => {
+    setBranchesDraft((prev) => [
+      ...prev,
+      {
+        branch_key: `branch_${prev.length + 1}`,
+        label: "",
+        min_value: "",
+        max_value: "",
+        user_reply: "",
+        report_note: "",
+      },
+    ]);
+  };
+
+  const removeBranchDraft = (idx: number) => {
+    setBranchesDraft((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  };
+
+  const handleCreateReminder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerNotice(null);
+
+    const parsedRecipientId = Number(recipientTgId.trim());
+    if (!title.trim()) {
+      setBannerError("Введите название/текст напоминания (title).");
+      return;
+    }
+    if (!recipientName.trim()) {
+      setBannerError("Укажите имя получателя (recipient_name).");
+      return;
+    }
+    if (!Number.isSafeInteger(parsedRecipientId) || parsedRecipientId <= 0) {
+      setBannerError("Укажите корректный Telegram ID получателя.");
+      return;
+    }
+    const deadlineDate = new Date(deadlineLocal);
+    if (!deadlineLocal || Number.isNaN(deadlineDate.getTime())) {
+      setBannerError("Укажите корректный дедлайн (deadline_at).");
+      return;
+    }
+
+    const preparedBranches = branchesDraft
+      .map((b, index) => {
+        const minVal = b.min_value.trim() === "" ? null : Number(b.min_value);
+        const maxVal = b.max_value.trim() === "" ? null : Number(b.max_value);
+        return {
+          branch_key: b.branch_key.trim() || `option_${index + 1}`,
+          sort_order: index,
+          label: b.label.trim(),
+          min_value: minVal !== null && Number.isFinite(minVal) ? minVal : null,
+          max_value: maxVal !== null && Number.isFinite(maxVal) ? maxVal : null,
+          user_reply: b.user_reply.trim() || "Ответ принят.",
+          report_note: b.report_note.trim() || b.label.trim() || "Без примечания",
+        };
+      })
+      .filter((b) => b.label.length > 0);
+
+    if (preparedBranches.length === 0) {
+      setBannerError("Добавьте хотя бы одну ветку с заполненным названием (label).");
+      return;
+    }
+
+    setCreatingReminder(true);
+    try {
+      const created = await apiRequest<Reminder>("/api/reminders", {
+        method: "POST",
+        idempotent: true,
+        body: JSON.stringify({
+          owner_telegram_id: currentTelegramId,
+          recipient_telegram_id: parsedRecipientId,
+          recipient_name: recipientName.trim(),
+          title: title.trim(),
+          deadline_at: deadlineDate.toISOString(),
+          allow_manual_number: allowManualNumber,
+          branches: preparedBranches,
+        }),
+      });
+      setOwnedReminders((prev) => [created, ...prev]);
+      if (parsedRecipientId === currentTelegramId) {
+        setIncomingReminders((prev) => [created, ...prev]);
+      }
+      setTitle("");
+      setBannerNotice(`Напоминание «${created.title}» создано.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Не удалось создать напоминание");
+    } finally {
+      setCreatingReminder(false);
+    }
+  };
+
+  const handleAnswerReminder = async (reminder: Reminder) => {
+    setBannerError(null);
+    setBannerNotice(null);
+
+    const sortedBranches = [...reminder.branches].sort((a, b) => a.sort_order - b.sort_order);
+    const chosenId = selectedBranchByReminder[reminder.id] ?? sortedBranches[0]?.id ?? null;
+    const chosenBranch = sortedBranches.find((b) => b.id === chosenId) ?? null;
+
+    const rawNum = (enteredValueByReminder[reminder.id] ?? "").trim();
+    const hasBranchRange =
+      chosenBranch !== null && (chosenBranch.min_value !== null || chosenBranch.max_value !== null);
+    const needsNumber = reminder.allow_manual_number || hasBranchRange;
+
+    let numericValue: number | null = null;
+    if (rawNum !== "") {
+      const parsed = Number(rawNum);
+      if (!Number.isFinite(parsed)) {
+        setBannerError("Введите корректное числовое значение.");
+        return;
+      }
+      if (
+        chosenBranch?.min_value !== null &&
+        chosenBranch?.min_value !== undefined &&
+        parsed < chosenBranch.min_value
+      ) {
+        setBannerError(`Значение не может быть меньше ${chosenBranch.min_value}.`);
+        return;
+      }
+      if (
+        chosenBranch?.max_value !== null &&
+        chosenBranch?.max_value !== undefined &&
+        parsed > chosenBranch.max_value
+      ) {
+        setBannerError(`Значение не может быть больше ${chosenBranch.max_value}.`);
+        return;
+      }
+      numericValue = parsed;
+    } else if (needsNumber && rawNum === "" && hasBranchRange) {
+      setBannerError("Для выбранной ветки требуется указать числовое значение.");
+      return;
+    }
+
+    setSubmittingReminderId(reminder.id);
+    try {
+      const updated = await apiRequest<Reminder>(`/api/reminders/${reminder.id}/answer`, {
+        method: "POST",
+        idempotent: true,
+        body: JSON.stringify({
+          recipient_telegram_id: currentTelegramId,
+          selected_branch_id: chosenId,
+          entered_value: numericValue,
+        }),
+      });
+
+      const applyUpdate = (list: Reminder[]) =>
+        list.map((item) => (item.id === updated.id ? updated : item));
+
+      setIncomingReminders(applyUpdate);
+      setOwnedReminders(applyUpdate);
+      setBannerNotice(
+        chosenBranch?.user_reply ? chosenBranch.user_reply : "Ответ по напоминанию сохранён."
+      );
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Не удалось отправить ответ");
+    } finally {
+      setSubmittingReminderId(null);
+    }
+  };
+
+  const waitingReminders = incomingReminders.filter((r) => r.status === "waiting");
+  const historyReminders = incomingReminders.filter((r) => r.status !== "waiting");
+
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: 20 }}>
-      <h1>PillScheduler</h1>
-      <p>{status}</p>
-    </main>
+    <div style={styles.page}>
+      <header style={styles.header}>
+        <div>
+          <h1 style={styles.title}>PillScheduler</h1>
+          <div style={styles.metaRow}>
+            <span style={styles.badge}>API: {apiHealth}</span>
+            <button type="button" style={styles.ghostBtn} onClick={() => void checkHealth()}>
+              Проверить health
+            </button>
+            <button
+              type="button"
+              style={styles.ghostBtn}
+              onClick={() => void loadWorkspaceData()}
+              disabled={loadingData}
+            >
+              {loadingData ? "Обновление..." : "Обновить данные"}
+            </button>
+          </div>
+        </div>
+
+        <label style={styles.idBox}>
+          <span style={styles.smallLabel}>Telegram ID</span>
+          <input
+            type="number"
+            value={telegramIdInput}
+            onChange={(e) => setTelegramIdInput(e.target.value)}
+            style={styles.inputCompact}
+          />
+        </label>
+      </header>
+
+      <nav style={styles.tabs}>
+        <button
+          type="button"
+          style={activeTab === "recipient" ? styles.tabActive : styles.tab}
+          onClick={() => setActiveTab("recipient")}
+        >
+          Получатель ({waitingReminders.length})
+        </button>
+        <button
+          type="button"
+          style={activeTab === "owner" ? styles.tabActive : styles.tab}
+          onClick={() => setActiveTab("owner")}
+        >
+          Создать / Мои ({ownedReminders.length})
+        </button>
+        <button
+          type="button"
+          style={activeTab === "contacts" ? styles.tabActive : styles.tab}
+          onClick={() => setActiveTab("contacts")}
+        >
+          Контакты ({contacts.length})
+        </button>
+      </nav>
+
+      {bannerError && (
+        <div style={styles.errorBox} role="alert">
+          {bannerError}
+        </div>
+      )}
+      {bannerNotice && <div style={styles.noticeBox}>{bannerNotice}</div>}
+
+      {activeTab === "recipient" && (
+        <RecipientTab
+          waitingReminders={waitingReminders}
+          historyReminders={historyReminders}
+          selectedBranchByReminder={selectedBranchByReminder}
+          enteredValueByReminder={enteredValueByReminder}
+          submittingReminderId={submittingReminderId}
+          onSelectBranch={(reminderId, branchId) =>
+            setSelectedBranchByReminder((prev) => ({ ...prev, [reminderId]: branchId }))
+          }
+          onChangeValue={(reminderId, value) =>
+            setEnteredValueByReminder((prev) => ({ ...prev, [reminderId]: value }))
+          }
+          onSubmitAnswer={(reminder) => void handleAnswerReminder(reminder)}
+        />
+      )}
+
+      {activeTab === "owner" && (
+        <OwnerTab
+          contacts={contacts}
+          ownedReminders={ownedReminders}
+          selectedContactId={selectedContactId}
+          recipientName={recipientName}
+          recipientTgId={recipientTgId}
+          title={title}
+          deadlineLocal={deadlineLocal}
+          allowManualNumber={allowManualNumber}
+          branchesDraft={branchesDraft}
+          creatingReminder={creatingReminder}
+          onSelectContact={handleSelectContact}
+          onChangeRecipientName={setRecipientName}
+          onChangeRecipientTgId={setRecipientTgId}
+          onChangeTitle={setTitle}
+          onChangeDeadlineLocal={setDeadlineLocal}
+          onChangeAllowManualNumber={setAllowManualNumber}
+          onUpdateBranchDraft={updateBranchDraft}
+          onAddBranchDraft={addBranchDraft}
+          onRemoveBranchDraft={removeBranchDraft}
+          onCreateReminder={(e) => void handleCreateReminder(e)}
+        />
+      )}
+
+      {activeTab === "contacts" && (
+        <ContactsTab
+          contacts={contacts}
+          contactName={contactName}
+          contactTgId={contactTgId}
+          savingContact={savingContact}
+          onChangeContactName={setContactName}
+          onChangeContactTgId={setContactTgId}
+          onAddContact={(e) => void handleAddContact(e)}
+          onPickContactForReminder={(c) => {
+            setSelectedContactId(c.id);
+            setRecipientName(c.display_name);
+            setRecipientTgId(String(c.recipient_telegram_id));
+            setActiveTab("owner");
+          }}
+        />
+      )}
+    </div>
   );
 }
