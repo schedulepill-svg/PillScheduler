@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { styles } from "../styles";
 import type { Contact } from "../types";
 
@@ -20,6 +21,21 @@ export function ContactsTab({
   inviteInfo,
   onCreateInvite,
 }: ContactsTabProps) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [inviteInfo?.invite_url]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
   const shareText = inviteInfo
     ? encodeURIComponent(`Приглашение в PillScheduler: ${inviteInfo.invite_url}`)
     : "";
@@ -31,9 +47,30 @@ export function ContactsTab({
     if (!inviteInfo?.invite_url) return;
     try {
       await navigator.clipboard.writeText(inviteInfo.invite_url);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback если clipboard недоступен
+      setCopied(false);
     }
+  };
+
+  const handleOpenShare = () => {
+    if (!shareUrl) return;
+    const tg = window.Telegram?.WebApp as
+      | (NonNullable<Window["Telegram"]>["WebApp"] & {
+          openTelegramLink?: (url: string) => void;
+        })
+      | undefined;
+
+    if (typeof tg?.openTelegramLink === "function") {
+      tg.openTelegramLink(shareUrl);
+      return;
+    }
+
+    window.open(shareUrl, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -68,21 +105,11 @@ export function ContactsTab({
             />
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
               <button type="button" style={styles.ghostBtn} onClick={() => void handleCopyInvite()}>
-                Скопировать ссылку
+                {copied ? "Скопировано" : "Скопировать ссылку"}
               </button>
-              <a
-                href={shareUrl}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  ...styles.ghostBtn,
-                  textDecoration: "none",
-                  display: "inline-flex",
-                  alignItems: "center",
-                }}
-              >
+              <button type="button" style={styles.ghostBtn} onClick={handleOpenShare}>
                 Переслать в Telegram
-              </a>
+              </button>
             </div>
           </div>
         )}

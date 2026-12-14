@@ -17,19 +17,17 @@ type WebAppExt = NonNullable<Window["Telegram"]>["WebApp"] & {
 export default function App() {
   const webApp = window.Telegram?.WebApp as WebAppExt | undefined;
   const tgUserId = webApp?.initDataUnsafe?.user?.id;
-  const initialId = tgUserId && Number.isFinite(tgUserId) ? String(tgUserId) : "100001";
+
+  const currentTelegramId = useMemo(() => {
+    if (tgUserId && Number.isSafeInteger(tgUserId) && tgUserId > 0) {
+      return tgUserId;
+    }
+    return 100001;
+  }, [tgUserId]);
 
   const [activeTab, setActiveTab] = useState<"recipient" | "owner" | "contacts">("recipient");
-  const [telegramIdInput, setTelegramIdInput] = useState<string>(initialId);
-  const currentTelegramId = useMemo(() => {
-    const parsed = Number(telegramIdInput.trim());
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 100001;
-  }, [telegramIdInput]);
-
-  const [apiHealth, setApiHealth] = useState<string>("проверка...");
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
-  const [loadingData, setLoadingData] = useState<boolean>(false);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [incomingReminders, setIncomingReminders] = useState<Reminder[]>([]);
@@ -44,7 +42,7 @@ export default function App() {
 
   const [selectedContactId, setSelectedContactId] = useState<string>("");
   const [recipientName, setRecipientName] = useState<string>("");
-  const [recipientTgId, setRecipientTgId] = useState<string>(initialId);
+  const [recipientTgId, setRecipientTgId] = useState<string>(String(currentTelegramId));
   const [title, setTitle] = useState<string>("");
   const [deadlineLocal, setDeadlineLocal] = useState<string>(() =>
     toDatetimeLocalValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
@@ -58,17 +56,7 @@ export default function App() {
     webApp?.expand();
   }, [webApp]);
 
-  const checkHealth = useCallback(async () => {
-    try {
-      const data = await apiRequest<{ status?: string }>("/health", { timeoutMs: 8000 });
-      setApiHealth(data?.status ?? "ok");
-    } catch (err) {
-      setApiHealth(`offline (${err instanceof Error ? err.message : "error"})`);
-    }
-  }, []);
-
   const loadWorkspaceData = useCallback(async () => {
-    setLoadingData(true);
     setBannerError(null);
 
     const results = await Promise.allSettled([
@@ -111,12 +99,7 @@ export default function App() {
     if (errors.length > 0) {
       setBannerError(errors.join(" • "));
     }
-    setLoadingData(false);
   }, [currentTelegramId]);
-
-  useEffect(() => {
-    void checkHealth();
-  }, [checkHealth]);
 
   useEffect(() => {
     void loadWorkspaceData();
@@ -183,11 +166,11 @@ export default function App() {
 
     const parsedRecipientId = Number(recipientTgId.trim());
     if (!title.trim()) {
-      setBannerError("Введите название/текст напоминания (title).");
+      setBannerError("Введите название/текст напоминания.");
       return;
     }
     if (!recipientName.trim()) {
-      setBannerError("Укажите имя получателя (recipient_name).");
+      setBannerError("Укажите имя получателя.");
       return;
     }
     if (!Number.isSafeInteger(parsedRecipientId) || parsedRecipientId <= 0) {
@@ -196,7 +179,7 @@ export default function App() {
     }
     const deadlineDate = new Date(deadlineLocal);
     if (!deadlineLocal || Number.isNaN(deadlineDate.getTime())) {
-      setBannerError("Укажите корректный дедлайн (deadline_at).");
+      setBannerError("Укажите корректный дедлайн.");
       return;
     }
 
@@ -217,7 +200,7 @@ export default function App() {
       .filter((b) => b.label.length > 0);
 
     if (preparedBranches.length === 0) {
-      setBannerError("Добавьте хотя бы одну ветку с заполненным названием (label).");
+      setBannerError("Добавьте хотя бы одно условие или действие.");
       return;
     }
 
@@ -287,7 +270,7 @@ export default function App() {
       }
       numericValue = parsed;
     } else if (needsNumber && rawNum === "" && hasBranchRange) {
-      setBannerError("Для выбранной ветки требуется указать числовое значение.");
+      setBannerError("Для выбранного условия требуется указать числовое значение.");
       return;
     }
 
@@ -324,33 +307,7 @@ export default function App() {
   return (
     <div style={styles.page}>
       <header style={styles.header}>
-        <div>
-          <h1 style={styles.title}>PillScheduler</h1>
-          <div style={styles.metaRow}>
-            <span style={styles.badge}>API: {apiHealth}</span>
-            <button type="button" style={styles.ghostBtn} onClick={() => void checkHealth()}>
-              Проверить health
-            </button>
-            <button
-              type="button"
-              style={styles.ghostBtn}
-              onClick={() => void loadWorkspaceData()}
-              disabled={loadingData}
-            >
-              {loadingData ? "Обновление..." : "Обновить данные"}
-            </button>
-          </div>
-        </div>
-
-        <label style={styles.idBox}>
-          <span style={styles.smallLabel}>Telegram ID</span>
-          <input
-            type="number"
-            value={telegramIdInput}
-            onChange={(e) => setTelegramIdInput(e.target.value)}
-            style={styles.inputCompact}
-          />
-        </label>
+        <h1 style={styles.title}>PillScheduler</h1>
       </header>
 
       <nav style={styles.tabs}>
