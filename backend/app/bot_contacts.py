@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import os
+import re
+
+from aiogram import F, Router
+from aiogram.filters import CommandStart
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+import httpx
+
+router = Router()
+
+API_BASE_URL = os.getenv("PILLSCHEDULER_API_URL", "https://pillscheduler.onrender.com").rstrip("/")
+
+
+def _format_user_name(source: Message | CallbackQuery) -> str:
+    user = source.from_user
+    if not user:
+        return "Пользователь"
+    full = " ".join(part for part in [user.first_name, user.last_name] if part).strip()
+    if full:
+        return full
+    if user.username:
+        return f"@{user.username}"
+    return f"TG {user.id}"
+
+
+@router.message(CommandStart(deep_link=True))
+async def start_with_invite(message: Message) -> None:
+    if not message.from_user or not message.text:
+        return
+    parts = message.text.split(maxsplit=1)
+    payload = parts[1].strip() if len(parts) > 1 else ""
+    if not payload.startswith("invite_"):
+        await message.answer("PillScheduler готов к работе.")
+        return
+
+    token = payload[len("invite_") :].strip()
+    if not token:
+        await message.answer("Некорректная ссылка приглашения.")
+        return
+
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Подтвердить контакт", callback_data=f"acc_inv:{token}")]
+        ]
+    )
+    await message.answer(
+        "Вас пригласили добавить контакт в PillScheduler. Нажмите кнопку ниже, чтобы отправить свои данные:",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(F.data.startswith("acc_inv:"))
+async def on_accept_invite(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.data:
+        return
+    token = callback.data.split(":", maxsplit=1)[1].strip()
+    respondent_name = _format_user_name(callback)
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{API_BASE_URL}/api/contacts/invites/accept",
+                json={
+                    "token": token,
+                    "respondent_telegram_id": int(callback.from_user.id),
+                    "respondent_name": respondent_name,
+                },
+            )
+    except httpx.HTTPError as exc:
+        await callback.answer("Ошибка сети", show_alert=True)
+        if callback.message:
+            await callback.message.answer(f"Не удалось отправить данные: {exc}")
+        return
+
+    if resp.status_code == 200:
+        await callback.answer("Данные отправлены")
+        if callback.message:
+            await callback.message.edit_text("Готово! Ваши данные отправлены пригласившему пользователю.")
+    else:
+        detail = ""
+        try:
+            detail = resp.json().get("detail", "")
+        except Exception:
+            detail = resp.text
+        await callback.answer("Не удалось принять приглашение", show_alert=True)
+        if callback.message:
+            await callback.message.answer(f"Приглашение не принято: {detail or resp.status_code}")
+
+
+@router.callback_query(F.data.startswith("save_c:"))
+async def on_save_contact_clicked(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.data or not callback.message or not callback.message.text:
+        return
+
+    _, owner_str, recipient_str = callback.data.split(":", maxsplit=2)
+    owner_id = int(owner_str)
+    recipient_id = int(recipient_str)
+
+    if int(callback.from_user.id) != owner_id:
+        await callback.answer("Эта кнопка только для владельца контактов", show_alert=True)
+        return
+
+    name_match = re.search(r"^Имя:\s*(.+)$", callback.message.text, flags=re.MULTILINE)
+    display_name = name_match.group(1).strip() if name_match else f"TG {recipient_id}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{API_BASE_URL}/api/contacts",
+                json={
+                    "owner_telegram_id": owner_id,
+                    "recipient_telegram_id": recipient_id,
+                    "display_name": display_name,
+                },
+            )
+            resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        await callback.answer("Ошибка сохранения", show_alert=True)
+        await callback.message.answer(f"Не удалось сохранить контакт: {exc}")
+        return
+
+    await callback.answer("Сохранено в контакты")
+    await callback.message.edit_text(
+        f"{callback.message.text}\n\n✅ Сохранено в ваши контакты."
+    )

@@ -1,6 +1,6 @@
 ﻿from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -88,6 +88,16 @@ class ContactModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ContactInviteModel(Base):
+    __tablename__ = "contact_invites"
+
+    token: Mapped[str] = mapped_column(String, primary_key=True)
+    owner_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ReminderModel(Base):
     __tablename__ = "reminders"
 
@@ -152,6 +162,18 @@ class ContactOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class InviteCreateOut(BaseModel):
+    token: str
+    invite_url: str
+    expires_at: datetime
+
+
+class InviteAcceptPayload(BaseModel):
+    token: str
+    respondent_telegram_id: int
+    respondent_name: str = Field(min_length=1)
 
 
 class BranchCreate(BaseModel):
@@ -258,11 +280,6 @@ def _verify_init_data(init_data: str, bot_token: str) -> int | None:
 async def verify_telegram_user(
     x_telegram_init_data: str | None = Header(default=None),
 ) -> int | None:
-    """
-    Если задан BOT_TOKEN и передан заголовок X-Telegram-Init-Data — проверяет подпись
-    и возвращает tg user_id. В браузерном режиме без initData (если не включён
-    STRICT_INIT_DATA=1) возвращает None.
-    """
     strict = os.getenv("STRICT_INIT_DATA", "").strip() == "1"
     bot_token = os.getenv("BOT_TOKEN", "").strip()
 
@@ -325,6 +342,8 @@ def _format_owner_report(r: ReminderModel) -> str:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
 
@@ -399,6 +418,95 @@ async def create_or_update_contact(
     await db.commit()
     await db.refresh(contact)
     return contact
+
+
+@app.post("/api/contacts/invites", response_model=InviteCreateOut, status_code=201)
+async def create_contact_invite(
+    owner_telegram_id: int = Query(...),
+    tg_user_id: int | None = Depends(verify_telegram_user),
+    db: AsyncSession = Depends(get_db),
+) -> InviteCreateOut:
+    if tg_user_id is not None and tg_user_id != owner_telegram_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    bot_username = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
+    if not bot_username:
+        raise HTTPException(status_code=500, detail="BOT_USERNAME is not configured")
+
+    now = _utcnow()
+    expires_at = now + timedelta(days=7)
+    token = uuid4().hex
+
+    invite = ContactInviteModel(
+        token=token,
+        owner_telegram_id=owner_telegram_id,
+        created_at=now,
+        expires_at=expires_at,
+        used_at=None,
+    )
+    db.add(invite)
+    await db.commit()
+
+    return InviteCreateOut(
+        token=token,
+        invite_url=f"https://t.me/{bot_username}?start=invite_{token}",
+        expires_at=expires_at,
+    )
+
+
+@app.post("/api/contacts/invites/accept", status_code=200)
+async def accept_contact_invite(
+    payload: InviteAcceptPayload,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    invite = await db.get(ContactInviteModel, payload.token.strip())
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invite not found")
+
+    now = _utcnow()
+    if _normalize_dt(invite.expires_at) <= now:
+        raise HTTPException(status_code=410, detail="Invite expired")
+
+    if invite.used_at is not None:
+        raise HTTPException(status_code=409, detail="Invite already used")
+
+    invite.used_at = now
+    await db.commit()
+
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    if not bot_token:
+        raise HTTPException(status_code=500, detail="BOT_TOKEN is not configured")
+
+    clean_name = payload.respondent_name.strip()
+    callback_data = f"save_c:{invite.owner_telegram_id}:{payload.respondent_telegram_id}"
+    text = (
+        "Новый отклик на приглашение в PillScheduler:\n"
+        f"Имя: {clean_name}\n"
+        f"Telegram ID: {payload.respondent_telegram_id}"
+    )
+    reply_markup = {
+        "inline_keyboard": [
+            [{"text": "Сохранить в контакты", "callback_data": callback_data}]
+        ]
+    }
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "chat_id": invite.owner_telegram_id,
+                    "text": text,
+                    "reply_markup": reply_markup,
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=502, detail="Failed to send Telegram message to owner")
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Telegram API error: {exc}") from exc
+
+    return {"status": "sent_to_owner"}
 
 
 @app.get("/api/reminders/incoming", response_model=list[ReminderOut])
