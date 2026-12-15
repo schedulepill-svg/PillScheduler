@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 
@@ -9,6 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 import httpx
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 API_BASE_URL = (
     os.getenv("PILLSCHEDULER_API_URL")
@@ -89,9 +91,12 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
                 },
             )
     except httpx.HTTPError as exc:
+        logger.warning("Failed to accept invite via API: %s", type(exc).__name__)
         await callback.answer("Ошибка сети", show_alert=True)
         if callback.message:
-            await callback.message.answer(f"Не удалось отправить данные: {exc}")
+            await callback.message.answer(
+                "Не удалось отправить данные из-за ошибки связи с сервером. Попробуйте ещё раз."
+            )
         return
 
     if resp.status_code == 200:
@@ -106,10 +111,11 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
         try:
             detail = str(resp.json().get("detail", ""))
         except Exception:
-            detail = resp.text
+            detail = ""
         await callback.answer("Не удалось принять приглашение", show_alert=True)
         if callback.message:
-            await callback.message.answer(f"Приглашение не принято: {detail or resp.status_code}")
+            suffix = f": {detail}" if detail else f" (код {resp.status_code})"
+            await callback.message.answer(f"Приглашение не принято{suffix}.")
 
 
 @router.callback_query(F.data.startswith("save_c:"))
@@ -148,8 +154,11 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
             )
             resp.raise_for_status()
     except httpx.HTTPError as exc:
+        logger.warning("Failed to save contact via API: %s", type(exc).__name__)
         await callback.answer("Ошибка сохранения", show_alert=True)
-        await callback.message.answer(f"Не удалось сохранить контакт: {exc}")
+        await callback.message.answer(
+            "Не удалось сохранить контакт из-за ошибки связи с сервером. Попробуйте ещё раз."
+        )
         return
 
     await callback.answer("Сохранено в контакты")

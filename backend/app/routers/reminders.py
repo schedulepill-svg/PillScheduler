@@ -35,10 +35,25 @@ def _resolve_webapp_url() -> str:
     return raw.rstrip("/")
 
 
-async def _send_reminder_prompt(reminder: ReminderModel) -> bool:
+def _is_no_permission_error(err_desc: str | None) -> bool:
+    if not err_desc:
+        return False
+    lowered = err_desc.lower()
+    return (
+        "initiate conversation" in lowered
+        or "blocked by the user" in lowered
+        or "bot was blocked" in lowered
+        or "chat not found" in lowered
+        or "user is deactivated" in lowered
+    )
+
+
+async def _send_reminder_prompt_with_reason(
+    reminder: ReminderModel,
+) -> tuple[bool, str | None]:
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if not bot_token:
-        return False
+        return False, "BOT_TOKEN is not configured"
 
     webapp_url = _resolve_webapp_url()
     sep = "&" if "?" in webapp_url else "?"
@@ -66,9 +81,34 @@ async def _send_reminder_prompt(reminder: ReminderModel) -> bool:
                     "reply_markup": reply_markup,
                 },
             )
-            return resp.status_code == 200
-    except httpx.HTTPError:
-        return False
+            if resp.status_code == 200:
+                return True, None
+            try:
+                err_desc = resp.json().get("description", f"HTTP {resp.status_code}")
+            except Exception:
+                err_desc = f"HTTP {resp.status_code}"
+            return False, str(err_desc)
+    except httpx.HTTPError as exc:
+        return False, str(exc)
+
+
+async def _notify_owner_about_failed_prompt(
+    reminder: ReminderModel, err_desc: str | None
+) -> None:
+    if _is_no_permission_error(err_desc):
+        reason = (
+            "у получателя нет открытого диалога с ботом (/start) "
+            "или бот заблокирован/не найден"
+        )
+    else:
+        reason = f"ошибка доставки Telegram ({err_desc or 'неизвестная ошибка'})"
+
+    msg = (
+        f"⚠️ Не удалось отправить напоминание «{reminder.title}» "
+        f"получателю {reminder.recipient_name} (ID: {reminder.recipient_telegram_id}).\n"
+        f"Причина: {reason}."
+    )
+    await send_telegram_message(reminder.owner_telegram_id, msg)
 
 
 def _has_numeric_conditions(reminder: ReminderModel) -> bool:
@@ -222,12 +262,15 @@ async def create_reminder(
     assert created is not None
 
     if remind_at_dt <= now:
-        sent = await _send_reminder_prompt(created)
+        sent, err_desc = await _send_reminder_prompt_with_reason(created)
         if sent:
             created.notified_at = utcnow()
-            await db.commit()
-            created = await _load_reminder_with_branches(db, reminder_id)
-            assert created is not None
+        else:
+            await _notify_owner_about_failed_prompt(created, err_desc)
+            created.notified_at = utcnow()
+        await db.commit()
+        created = await _load_reminder_with_branches(db, reminder_id)
+        assert created is not None
 
     return created
 

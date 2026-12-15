@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -92,18 +92,6 @@ def _mount_frontend(app: FastAPI) -> None:
 
 def create_app() -> FastAPI:
     application = FastAPI(title="PillScheduler API", lifespan=lifespan)
-
-    @application.middleware("http")
-    async def log_preflight_origin(request: Request, call_next):
-        if request.method == "OPTIONS":
-            print(
-                f"[CORS-DEBUG] path={request.url.path} "
-                f"origin={request.headers.get('origin')!r} "
-                f"acrm={request.headers.get('access-control-request-method')!r} "
-                f"acrh={request.headers.get('access-control-request-headers')!r}",
-                flush=True,
-            )
-        return await call_next(request)
 
     application.add_middleware(
         CORSMiddleware,

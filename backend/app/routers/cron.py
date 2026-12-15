@@ -23,10 +23,23 @@ def _resolve_webapp_url() -> str:
     return raw.rstrip("/")
 
 
-async def _send_due_prompt(reminder: ReminderModel) -> bool:
+def _is_no_permission_error(err_desc: str | None) -> bool:
+    if not err_desc:
+        return False
+    lowered = err_desc.lower()
+    return (
+        "initiate conversation" in lowered
+        or "blocked by the user" in lowered
+        or "bot was blocked" in lowered
+        or "chat not found" in lowered
+        or "user is deactivated" in lowered
+    )
+
+
+async def _send_due_prompt(reminder: ReminderModel) -> tuple[bool, str | None]:
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if not bot_token:
-        return False
+        return False, "BOT_TOKEN is not configured"
 
     webapp_url = _resolve_webapp_url()
     sep = "&" if "?" in webapp_url else "?"
@@ -54,9 +67,29 @@ async def _send_due_prompt(reminder: ReminderModel) -> bool:
                     "reply_markup": reply_markup,
                 },
             )
-            return resp.status_code == 200
-    except httpx.HTTPError:
-        return False
+            if resp.status_code == 200:
+                return True, None
+            try:
+                err_desc = resp.json().get("description", f"HTTP {resp.status_code}")
+            except Exception:
+                err_desc = f"HTTP {resp.status_code}"
+            return False, str(err_desc)
+    except httpx.HTTPError as exc:
+        return False, str(exc)
+
+
+async def _notify_owner_delivery_failed(reminder: ReminderModel, err_desc: str | None) -> None:
+    if _is_no_permission_error(err_desc):
+        reason = "у получателя нет открытого диалога с ботом (/start) или бот заблокирован/не найден"
+    else:
+        reason = f"ошибка доставки Telegram ({err_desc or 'неизвестная ошибка'})"
+
+    msg = (
+        f"⚠️ Не удалось отправить напоминание «{reminder.title}» "
+        f"получателю {reminder.recipient_name} (ID: {reminder.recipient_telegram_id}).\n"
+        f"Причина: {reason}."
+    )
+    await send_telegram_message(reminder.owner_telegram_id, msg)
 
 
 def _authorize_cron(
@@ -86,7 +119,6 @@ async def cron_dispatch(
 
     now = utcnow()
 
-    # 1. Отправляем отложенные напоминания, у которых наступило время remind_at
     due_stmt = (
         select(ReminderModel)
         .options(selectinload(ReminderModel.branches))
@@ -99,15 +131,19 @@ async def cron_dispatch(
         )
     )
     due_items = list((await db.execute(due_stmt)).scalars().all())
-    due_notified = 0
+    due_processed = 0
     for item in due_items:
-        if await _send_due_prompt(item):
+        sent, err_desc = await _send_due_prompt(item)
+        if sent:
             item.notified_at = now
-            due_notified += 1
-    if due_notified > 0:
+            due_processed += 1
+        else:
+            await _notify_owner_delivery_failed(item, err_desc)
+            item.notified_at = now
+            due_processed += 1
+    if due_processed > 0:
         await db.commit()
 
-    # 2. Переводим в expired просроченные по deadline_at напоминания
     waiting_stmt = (
         select(ReminderModel)
         .options(selectinload(ReminderModel.branches))
@@ -119,7 +155,6 @@ async def cron_dispatch(
     if expired_items:
         await db.commit()
 
-    # 3. Досылаем неотправленные отчёты владельцу по отвеченным напоминаниям
     report_stmt = (
         select(ReminderModel)
         .options(selectinload(ReminderModel.branches))

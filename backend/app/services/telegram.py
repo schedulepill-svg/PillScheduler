@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Any
 
@@ -6,15 +7,17 @@ import httpx
 from app.models import ReminderModel
 from app.security import normalize_dt
 
+logger = logging.getLogger(__name__)
 
-async def send_telegram_message(
+
+async def send_telegram_message_with_reason(
     chat_id: int,
     text: str,
     reply_markup: dict[str, Any] | None = None,
-) -> bool:
+) -> tuple[bool, str | None]:
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if not bot_token:
-        return False
+        return False, "BOT_TOKEN is not configured"
 
     payload: dict[str, Any] = {
         "chat_id": chat_id,
@@ -27,9 +30,39 @@ async def send_telegram_message(
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, json=payload)
-            return resp.status_code == 200
-    except httpx.HTTPError:
-        return False
+            if resp.status_code == 200:
+                return True, None
+            try:
+                err_desc = resp.json().get("description", f"HTTP {resp.status_code}")
+            except Exception:
+                err_desc = f"HTTP {resp.status_code}"
+            logger.warning(
+                "Telegram sendMessage failed: chat_id=%s status=%s body=%s",
+                chat_id,
+                resp.status_code,
+                resp.text[:300],
+            )
+            return False, str(err_desc)
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "Telegram HTTP error: chat_id=%s error=%s",
+            chat_id,
+            type(exc).__name__,
+        )
+        return False, type(exc).__name__
+
+
+async def send_telegram_message(
+    chat_id: int,
+    text: str,
+    reply_markup: dict[str, Any] | None = None,
+) -> bool:
+    ok, _ = await send_telegram_message_with_reason(
+        chat_id=chat_id,
+        text=text,
+        reply_markup=reply_markup,
+    )
+    return ok
 
 
 def format_owner_report(

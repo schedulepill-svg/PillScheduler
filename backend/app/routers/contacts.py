@@ -1,4 +1,5 @@
 from datetime import timedelta
+import logging
 import os
 from typing import Any
 from uuid import uuid4
@@ -14,6 +15,7 @@ from app.schemas import ContactOut, InviteAcceptPayload, InviteCreateOut, Invite
 from app.security import normalize_dt, utcnow, verify_telegram_user
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"])
+logger = logging.getLogger(__name__)
 
 
 def _get_bot_credentials() -> tuple[str, str]:
@@ -47,9 +49,16 @@ async def _post_telegram_message(
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code != 200:
+                logger.warning(
+                    "Telegram sendMessage failed: chat_id=%s status=%s body=%s",
+                    chat_id,
+                    resp.status_code,
+                    resp.text[:300],
+                )
                 raise HTTPException(status_code=502, detail=error_detail)
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Telegram API error: {exc}") from exc
+        logger.warning("Telegram HTTP error: chat_id=%s error=%s", chat_id, type(exc).__name__)
+        raise HTTPException(status_code=502, detail=error_detail) from exc
 
 
 @router.get("", response_model=list[ContactOut])
@@ -140,11 +149,9 @@ async def accept_contact_invite(
     if invite.used_at is not None:
         raise HTTPException(status_code=409, detail="Invite already used")
 
-    bot_token = os.getenv("BOT_TOKEN", "").strip()
-    if not bot_token:
-        raise HTTPException(status_code=500, detail="BOT_TOKEN is not configured")
+    bot_token, _ = _get_bot_credentials()
 
-    clean_name = payload.respondent_name.strip()
+    clean_name = payload.respondent_name.strip() or "Без имени"
     callback_data = f"save_c:{invite.owner_telegram_id}:{payload.respondent_telegram_id}"
     if len(callback_data.encode("utf-8")) > 64:
         raise HTTPException(status_code=400, detail="Callback data exceeds Telegram limit")
@@ -183,7 +190,7 @@ async def save_contact_from_invite(
     if tg_user_id is not None and tg_user_id != payload.owner_telegram_id:
         raise HTTPException(status_code=403, detail="Forbidden")
 
-    clean_name = payload.display_name.strip()
+    clean_name = payload.display_name.strip() or "Без имени"
     stmt = select(ContactModel).where(
         ContactModel.owner_telegram_id == payload.owner_telegram_id,
         ContactModel.recipient_telegram_id == payload.recipient_telegram_id,
