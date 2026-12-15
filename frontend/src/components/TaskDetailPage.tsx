@@ -26,11 +26,13 @@ export function TaskDetailPage({
   onSubmitConditional,
 }: TaskDetailPageProps) {
   const [enteredValue, setEnteredValue] = useState("");
+  const [conditionChecked, setConditionChecked] = useState(false);
   const [complaints, setComplaints] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     setEnteredValue("");
+    setConditionChecked(false);
     setComplaints("");
     setLocalError(null);
   }, [reminder?.id]);
@@ -82,10 +84,21 @@ export function TaskDetailPage({
   const isDone = reminder.status !== "waiting";
   const chosenBranch = sortedBranches.find((b) => b.id === reminder.selected_branch_id);
 
+  const handleCheckCondition = () => {
+    setLocalError(null);
+    if (parsedVal === null) {
+      setConditionChecked(false);
+      setLocalError("Введите числовое значение.");
+      return;
+    }
+    setConditionChecked(true);
+  };
+
   const handleConditionalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     if (parsedVal === null) {
+      setConditionChecked(false);
       setLocalError("Введите числовое значение.");
       return;
     }
@@ -157,38 +170,63 @@ export function TaskDetailPage({
           <form onSubmit={(e) => void handleConditionalSubmit(e)}>
             <div className="mb-3">
               <label className="form-label small text-body-secondary">Введите показатель</label>
-              <input
-                type="number"
-                step="any"
-                className="form-control form-control-lg"
-                value={enteredValue}
-                onChange={(e) => setEnteredValue(e.target.value)}
-                placeholder="Например, 100"
-                disabled={submitting}
-              />
-            </div>
-
-            {parsedVal !== null && matchedBranch && (
-              <div className="alert alert-success py-2 px-3 small mb-3">
-                По условию: <strong>{matchedBranch.user_reply}</strong>
+              <div className="input-group">
+                <input
+                  type="number"
+                  step="any"
+                  className="form-control form-control-lg"
+                  value={enteredValue}
+                  onChange={(e) => {
+                    setEnteredValue(e.target.value);
+                    if (conditionChecked) {
+                      setConditionChecked(false);
+                    }
+                  }}
+                  placeholder="Например, 100"
+                  disabled={submitting}
+                />
+                <button
+                  type="button"
+                  className="btn btn-outline-success"
+                  onClick={handleCheckCondition}
+                  disabled={submitting}
+                >
+                  Проверить условие
+                </button>
               </div>
-            )}
-
-            <div className="mb-3">
-              <label className="form-label small text-body-secondary">Жалобы / самочувствие</label>
-              <input
-                type="text"
-                className="form-control"
-                value={complaints}
-                onChange={(e) => setComplaints(e.target.value)}
-                placeholder="Необязательно"
-                disabled={submitting}
-              />
             </div>
 
-            <button type="submit" className="btn btn-success w-100" disabled={submitting}>
-              {submitting ? "Сохранение..." : "Отметить выполненным"}
-            </button>
+            {conditionChecked && parsedVal !== null && (
+              <>
+                {matchedBranch ? (
+                  <div className="alert alert-success py-2 px-3 small mb-3">
+                    Действие по условию: <strong>{matchedBranch.user_reply || matchedBranch.label}</strong>
+                  </div>
+                ) : (
+                  <div className="alert alert-warning py-2 px-3 small mb-3">
+                    Для значения <strong>{parsedVal}</strong> не настроено отдельного действия.
+                  </div>
+                )}
+
+                <div className="mb-3">
+                  <label className="form-label small text-body-secondary">
+                    Жалобы / самочувствие
+                  </label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={complaints}
+                    onChange={(e) => setComplaints(e.target.value)}
+                    placeholder="Необязательно"
+                    disabled={submitting}
+                  />
+                </div>
+
+                <button type="submit" className="btn btn-success w-100" disabled={submitting}>
+                  {submitting ? "Сохранение..." : "Отметить выполненным"}
+                </button>
+              </>
+            )}
           </form>
         ) : (
           <div>
