@@ -105,6 +105,8 @@ export function App() {
   const [theme, setTheme] = useState<BsTheme>(() => detectTheme());
   const [page, setPage] = useState<MenuPage>("tasks");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(initialTaskId);
+  // Изолированный режим отметки при открытии по ссылке задачи (без вкладок навигации)
+  const [isDirectTaskEntry, setIsDirectTaskEntry] = useState<boolean>(Boolean(initialTaskId));
   const [userId, setUserId] = useState<number | null>(null);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -155,6 +157,14 @@ export function App() {
       mq?.removeEventListener?.("change", applyScheme);
     };
   }, []);
+
+  useEffect(() => {
+    const tgStartParam = getTelegramWebApp()?.initDataUnsafe?.start_param;
+    if (!activeTaskId && tgStartParam?.startsWith("rem_")) {
+      setActiveTaskId(tgStartParam.slice(4));
+      setIsDirectTaskEntry(true);
+    }
+  }, [activeTaskId]);
 
   const clearNotices = useCallback(() => {
     setErrorMsg(null);
@@ -208,9 +218,19 @@ export function App() {
     void refreshData(true);
   }, [refreshData]);
 
+  useEffect(() => {
+    if (contacts.length > 0 && !selectedContactId && !recipientTgId) {
+      const first = contacts[0];
+      setSelectedContactId(first.id);
+      setRecipientName(first.display_name);
+      setRecipientTgId(String(first.recipient_telegram_id));
+    }
+  }, [contacts, selectedContactId, recipientTgId]);
+
   const openPage = (nextPage: MenuPage) => {
     clearNotices();
     setActiveTaskId(null);
+    setIsDirectTaskEntry(false);
     setPage(nextPage);
   };
 
@@ -221,8 +241,9 @@ export function App() {
     if (contact) {
       setRecipientName(contact.display_name);
       setRecipientTgId(String(contact.recipient_telegram_id));
-      setActiveTaskId(null);
-      setPage("create");
+    } else {
+      setRecipientName("");
+      setRecipientTgId("");
     }
   };
 
@@ -267,8 +288,14 @@ export function App() {
     clearNotices();
 
     const parsedTgId = Number(recipientTgId);
-    if (!recipientName.trim() || !Number.isFinite(parsedTgId) || parsedTgId <= 0) {
-      setErrorMsg("Укажите получателя и корректный Telegram ID.");
+    const resolvedName =
+      recipientName.trim() ||
+      contacts.find((c) => String(c.recipient_telegram_id) === recipientTgId.trim())
+        ?.display_name ||
+      "";
+
+    if (!resolvedName || !Number.isFinite(parsedTgId) || parsedTgId <= 0) {
+      setErrorMsg("Выберите контакт или укажите имя и корректный Telegram ID.");
       return;
     }
     if (!title.trim()) {
@@ -292,7 +319,7 @@ export function App() {
       const payload: CreateReminderPayload = {
         owner_telegram_id: userId,
         recipient_telegram_id: parsedTgId,
-        recipient_name: recipientName.trim(),
+        recipient_name: resolvedName,
         title: title.trim(),
         remind_at: remindDate.toISOString(),
         deadline_at: deadlineDate.toISOString(),
@@ -394,39 +421,44 @@ export function App() {
     );
   }, [activeTaskId, incomingReminders, ownedReminders]);
 
-  const isCreateActive = !activeTaskId && page === "create";
-  const isTasksActive = !activeTaskId && page === "tasks";
-  const isContactsActive = !activeTaskId && page === "contacts";
+  const showTopMenu = !activeTaskId && !isDirectTaskEntry;
+  const isCreateActive = showTopMenu && page === "create";
+  const isTasksActive = showTopMenu && page === "tasks";
+  const isContactsActive = showTopMenu && page === "contacts";
 
   return (
     <div className="container py-3" style={{ maxWidth: 680 }}>
-      <div className="card shadow-sm mb-3">
-        <div className="card-body p-2">
-          <div role="navigation" aria-label="Меню" className="d-flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={`btn flex-fill ${isCreateActive ? "btn-success" : "btn-outline-success"}`}
-              onClick={() => openPage("create")}
-            >
-              Создать
-            </button>
-            <button
-              type="button"
-              className={`btn flex-fill ${isTasksActive ? "btn-success" : "btn-outline-success"}`}
-              onClick={() => openPage("tasks")}
-            >
-              Задачи
-            </button>
-            <button
-              type="button"
-              className={`btn flex-fill ${isContactsActive ? "btn-success" : "btn-outline-success"}`}
-              onClick={() => openPage("contacts")}
-            >
-              Контакты
-            </button>
+      {showTopMenu && (
+        <div className="card shadow-sm mb-3">
+          <div className="card-body p-2">
+            <div role="navigation" aria-label="Меню" className="d-flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={`btn flex-fill ${isCreateActive ? "btn-success" : "btn-outline-success"}`}
+                onClick={() => openPage("create")}
+              >
+                Создать
+              </button>
+              <button
+                type="button"
+                className={`btn flex-fill ${isTasksActive ? "btn-success" : "btn-outline-success"}`}
+                onClick={() => openPage("tasks")}
+              >
+                Задачи
+              </button>
+              <button
+                type="button"
+                className={`btn flex-fill ${
+                  isContactsActive ? "btn-success" : "btn-outline-success"
+                }`}
+                onClick={() => openPage("contacts")}
+              >
+                Контакты
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {errorMsg && (
         <div className="alert alert-danger alert-dismissible py-2 small" role="alert">
@@ -452,7 +484,7 @@ export function App() {
         </div>
       )}
 
-      {activeTaskId ? (
+      {activeTaskId || isDirectTaskEntry ? (
         <TaskDetailPage
           reminder={currentTask}
           loading={loading || userId === null}
@@ -494,6 +526,7 @@ export function App() {
           ownedReminders={ownedReminders}
           onOpenTaskPage={(id) => {
             clearNotices();
+            setIsDirectTaskEntry(false);
             setActiveTaskId(id);
           }}
         />
@@ -504,7 +537,10 @@ export function App() {
           creatingInvite={creatingInvite}
           inviteInfo={inviteInfo}
           onCreateInvite={() => void handleCreateInvite()}
-          onSelectContact={handleSelectContact}
+          onSelectContact={(id) => {
+            handleSelectContact(id);
+            setPage("create");
+          }}
         />
       )}
     </div>

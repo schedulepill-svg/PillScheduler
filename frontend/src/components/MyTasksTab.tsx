@@ -90,6 +90,12 @@ export function MyTasksTab({
           <div className="d-flex flex-column gap-2">
             {ownedReminders.map((r) => {
               const chosen = r.branches.find((b) => b.id === r.selected_branch_id);
+              const recipientLabel = r.recipient_name?.trim() || "Получатель";
+              const complaintsText =
+                "complaints" in r && typeof r.complaints === "string" && r.complaints.trim()
+                  ? r.complaints.trim()
+                  : null;
+
               return (
                 <div key={r.id} className="card shadow-sm">
                   <div className="card-body">
@@ -104,7 +110,7 @@ export function MyTasksTab({
                     </div>
 
                     <div className="small text-body-secondary">
-                      Кому: <strong>{r.recipient_name}</strong> ({r.recipient_telegram_id}) • Дедлайн:{" "}
+                      Кому: <strong>{recipientLabel}</strong> ({r.recipient_telegram_id}) • Дедлайн:{" "}
                       {formatDateTime(r.deadline_at)}
                     </div>
 
@@ -118,6 +124,11 @@ export function MyTasksTab({
                         {chosen && (
                           <div>
                             Результат: <strong>{chosen.user_reply || chosen.label}</strong>
+                          </div>
+                        )}
+                        {complaintsText && (
+                          <div>
+                            Комментарий: <strong>{complaintsText}</strong>
                           </div>
                         )}
                         {r.answered_at && (

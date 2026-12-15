@@ -6,6 +6,7 @@ interface TaskDetailPageProps {
   reminder: Reminder | null;
   loading: boolean;
   submitting: boolean;
+  showBackButton?: boolean;
   onBackToMenu: () => void;
   onSubmitSimple: (reminder: Reminder, branchId: string, complaints: string | null) => Promise<void>;
   onSubmitConditional: (
@@ -19,6 +20,7 @@ export function TaskDetailPage({
   reminder,
   loading,
   submitting,
+  showBackButton = true,
   onBackToMenu,
   onSubmitSimple,
   onSubmitConditional,
@@ -49,9 +51,11 @@ export function TaskDetailPage({
           <p className="text-body-secondary small mb-3">
             Возможно, оно уже удалено или недоступно для вашего аккаунта.
           </p>
-          <button type="button" className="btn btn-success btn-sm" onClick={onBackToMenu}>
-            К задачам
-          </button>
+          {showBackButton && (
+            <button type="button" className="btn btn-success btn-sm" onClick={onBackToMenu}>
+              К задачам
+            </button>
+          )}
         </div>
       </div>
     );
@@ -92,9 +96,13 @@ export function TaskDetailPage({
     <div className="card shadow-sm">
       <div className="card-body">
         <div className="d-flex justify-content-between align-items-center mb-3">
-          <button type="button" className="btn btn-outline-success btn-sm" onClick={onBackToMenu}>
-            ← К задачам
-          </button>
+          {showBackButton ? (
+            <button type="button" className="btn btn-outline-success btn-sm" onClick={onBackToMenu}>
+              ← К задачам
+            </button>
+          ) : (
+            <span className="small text-body-secondary">Отметка задания</span>
+          )}
           <div className="d-flex align-items-center gap-2">
             {reminder.repeat_mode === "daily" && (
               <span className="badge text-bg-secondary">Ежедневно</span>

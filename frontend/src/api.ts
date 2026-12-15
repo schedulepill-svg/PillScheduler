@@ -2,24 +2,33 @@ import { API_URL } from "./types";
 
 const DEFAULT_API_BASE_URL = "https://pillscheduler.onrender.com";
 
+export interface TelegramWebAppInstance {
+  ready: () => void;
+  expand: () => void;
+  initData?: string;
+  initDataUnsafe?: {
+    start_param?: string;
+    user?: {
+      id?: number;
+      first_name?: string;
+      last_name?: string;
+      username?: string;
+    };
+  };
+  colorScheme?: "light" | "dark" | string;
+  themeParams?: {
+    bg_color?: string;
+    secondary_bg_color?: string;
+  };
+  openTelegramLink?: (url: string) => void;
+  onEvent?: (eventType: string, eventHandler: () => void) => void;
+  offEvent?: (eventType: string, eventHandler: () => void) => void;
+}
+
 declare global {
   interface Window {
     Telegram?: {
-      WebApp?: {
-        ready: () => void;
-        expand: () => void;
-        initData?: string;
-        initDataUnsafe?: {
-          start_param?: string;
-          user?: {
-            id?: number;
-            first_name?: string;
-            last_name?: string;
-            username?: string;
-          };
-        };
-        openTelegramLink?: (url: string) => void;
-      };
+      WebApp?: TelegramWebAppInstance;
     };
   }
 }
@@ -81,16 +90,16 @@ export async function apiRequest<T>(
   const url = buildUrl(API_URL, path);
 
   for (let attempt = 0; attempt <= canRetry; attempt++) {
+    if (externalSignal?.aborted) {
+      throw new Error("Запрос отменён");
+    }
+
     const controller = new AbortController();
     let timedOut = false;
 
     const onExternalAbort = () => controller.abort();
     if (externalSignal) {
-      if (externalSignal.aborted) {
-        controller.abort();
-      } else {
-        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-      }
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
 
     const timer = window.setTimeout(() => {
@@ -138,6 +147,10 @@ export async function apiRequest<T>(
       }
       return JSON.parse(text) as T;
     } catch (err) {
+      if (externalSignal?.aborted) {
+        throw new Error("Запрос отменён");
+      }
+
       if (timedOut) {
         if (attempt < canRetry) {
           await sleep(400 * (attempt + 1));

@@ -140,6 +140,7 @@ export function CreateTab({
   const [trueAction, setTrueAction] = useState("Выпей таблетку Х");
   const [falseAction, setFalseAction] = useState("Выпей таблетку У");
 
+  const hasContacts = contacts.length > 0;
   const activeRepeat: RepeatMode = repeatMode ?? internalRepeat;
 
   const handleRepeatChange = (next: RepeatMode) => {
@@ -176,7 +177,7 @@ export function CreateTab({
       <div className="card-body">
         <h5 className="card-title mb-3">Новое напоминание</h5>
 
-        {contacts.length > 0 && (
+        {hasContacts ? (
           <div className="mb-3">
             <label className="form-label small text-body-secondary">Получатель из контактов</label>
             <select
@@ -184,38 +185,63 @@ export function CreateTab({
               value={selectedContactId}
               onChange={(e) => onSelectContact(e.target.value)}
             >
-              <option value="">— выбрать контакт —</option>
               {contacts.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.display_name} ({c.recipient_telegram_id})
                 </option>
               ))}
+              <option value="">Указать Telegram ID вручную…</option>
             </select>
+
+            {!selectedContactId && (
+              <div className="row g-2 mt-2">
+                <div className="col-12 col-sm-6">
+                  <label className="form-label small text-body-secondary">Имя получателя</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={recipientName}
+                    onChange={(e) => onChangeRecipientName(e.target.value)}
+                    placeholder="Например, Мама"
+                  />
+                </div>
+                <div className="col-12 col-sm-6">
+                  <label className="form-label small text-body-secondary">Telegram ID</label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={recipientTgId}
+                    onChange={(e) => onChangeRecipientTgId(e.target.value)}
+                    placeholder="123456789"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="row g-2 mb-3">
+            <div className="col-12 col-sm-6">
+              <label className="form-label small text-body-secondary">Имя получателя</label>
+              <input
+                type="text"
+                className="form-control"
+                value={recipientName}
+                onChange={(e) => onChangeRecipientName(e.target.value)}
+                placeholder="Например, Мама"
+              />
+            </div>
+            <div className="col-12 col-sm-6">
+              <label className="form-label small text-body-secondary">Telegram ID</label>
+              <input
+                type="number"
+                className="form-control"
+                value={recipientTgId}
+                onChange={(e) => onChangeRecipientTgId(e.target.value)}
+                placeholder="123456789"
+              />
+            </div>
           </div>
         )}
-
-        <div className="row g-2 mb-3">
-          <div className="col-12 col-sm-6">
-            <label className="form-label small text-body-secondary">Имя получателя</label>
-            <input
-              type="text"
-              className="form-control"
-              value={recipientName}
-              onChange={(e) => onChangeRecipientName(e.target.value)}
-              placeholder="Например, Мама"
-            />
-          </div>
-          <div className="col-12 col-sm-6">
-            <label className="form-label small text-body-secondary">Telegram ID</label>
-            <input
-              type="number"
-              className="form-control"
-              value={recipientTgId}
-              onChange={(e) => onChangeRecipientTgId(e.target.value)}
-              placeholder="123456789"
-            />
-          </div>
-        </div>
 
         <div className="mb-3">
           <label className="form-label small text-body-secondary">Задача / препарат</label>

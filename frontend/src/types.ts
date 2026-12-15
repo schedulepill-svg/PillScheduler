@@ -39,6 +39,7 @@ export interface Reminder {
   status: ReminderStatus;
   selected_branch_id: string | null;
   entered_value: number | null;
+  complaints?: string | null;
   answered_at: string | null;
   report_sent: boolean;
   created_at: string;

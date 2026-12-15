@@ -36,10 +36,12 @@ export function ContactsSection({
   onSelectContact,
 }: ContactsSectionProps) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setCopied(false);
+    setCopyFailed(false);
   }, [inviteInfo?.invite_url]);
 
   useEffect(() => {
@@ -49,6 +51,7 @@ export function ContactsSection({
   }, []);
 
   const markCopied = () => {
+    setCopyFailed(false);
     setCopied(true);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => setCopied(false), 2000);
@@ -69,6 +72,7 @@ export function ContactsSection({
       markCopied();
     } else {
       setCopied(false);
+      setCopyFailed(true);
     }
   };
 
@@ -121,6 +125,11 @@ export function ContactsSection({
                 Отправить в Telegram
               </button>
             </div>
+            {copyFailed && (
+              <div className="small text-danger mt-2">
+                Не удалось скопировать автоматически. Воспользуйтесь кнопкой «Отправить в Telegram».
+              </div>
+            )}
           </div>
         )}
 
@@ -129,25 +138,27 @@ export function ContactsSection({
             Список контактов пуст. Нажмите «Пригласить», чтобы добавить человека.
           </p>
         ) : (
-          <div className="list-group list-group-flush">
+          <div className="d-flex flex-column gap-2">
             {contacts.map((c) => {
-              const active = selectedContactId === c.id;
+              const isSelected = selectedContactId === c.id;
               return (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => onSelectContact(c.id)}
-                  className={`list-group-item list-group-item-action d-flex justify-content-between align-items-center px-2 ${
-                    active ? "active" : ""
+                  className={`btn text-start d-flex justify-content-between align-items-center px-3 py-2 border ${
+                    isSelected ? "border-success border-2" : ""
                   }`}
                 >
                   <div>
                     <div className="fw-medium">{c.display_name}</div>
-                    <small className={active ? "text-white-50" : "text-body-secondary"}>
+                    <small className="text-body-secondary">
                       Telegram ID: {c.recipient_telegram_id}
                     </small>
                   </div>
-                  <span className="badge text-bg-success">Создать</span>
+                  <span className="badge text-bg-success">
+                    {isSelected ? "Выбран" : "Создать"}
+                  </span>
                 </button>
               );
             })}
