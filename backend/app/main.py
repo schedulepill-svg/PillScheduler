@@ -5,7 +5,6 @@ import logging
 import os
 from pathlib import Path
 
-from aiogram import Bot, Dispatcher
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -13,7 +12,6 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import models as _models  # noqa: F401
-from app.bot_contacts import router as contacts_bot_router
 from app.db import Base, engine
 from app.routers.contacts import router as contacts_router
 from app.routers.cron import router as cron_router
@@ -41,6 +39,13 @@ async def _ensure_schema_columns() -> None:
 
 
 async def _run_bot_polling(bot_token: str) -> None:
+    try:
+        from aiogram import Bot, Dispatcher
+        from app.bot_contacts import router as contacts_bot_router
+    except ImportError:
+        logger.warning("aiogram or app.bot_contacts is not installed; skipping bot polling")
+        return
+
     bot = Bot(token=bot_token)
     dp = Dispatcher()
     dp.include_router(contacts_bot_router)
