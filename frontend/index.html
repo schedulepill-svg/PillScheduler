@@ -11,8 +11,14 @@
       crossorigin="anonymous"
     />
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+      body {
+        background-color: var(--tg-theme-bg-color, #f8f9fa);
+        color: var(--tg-theme-text-color, #212529);
+      }
+    </style>
   </head>
-  <body class="bg-light">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

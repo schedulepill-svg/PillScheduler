@@ -48,7 +48,12 @@ export function MyTasksTab({
               <div key={r.id} className="card shadow-sm border-0">
                 <div className="card-body d-flex justify-content-between align-items-center gap-2">
                   <div>
-                    <div className="fw-semibold">{r.title}</div>
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                      <span className="fw-semibold">{r.title}</span>
+                      {r.notified_at && (
+                        <span className="badge bg-info text-dark">Отправлено</span>
+                      )}
+                    </div>
                     <div className="small text-muted">
                       Дедлайн: {formatDateTime(r.deadline_at)}
                     </div>

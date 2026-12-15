@@ -53,7 +53,7 @@ export async function apiRequest<T>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const {
-    timeoutMs = 9000,
+    timeoutMs = 15000,
     idempotent = false,
     retries,
     headers: rawHeaders,
@@ -96,7 +96,7 @@ export async function apiRequest<T>(
           res.status === 502 || res.status === 503 || res.status === 504;
         if (isTransientGateway && attempt < canRetry) {
           window.clearTimeout(timer);
-          await sleep(350 * (attempt + 1));
+          await sleep(400 * (attempt + 1));
           continue;
         }
 
@@ -127,6 +127,10 @@ export async function apiRequest<T>(
       window.clearTimeout(timer);
 
       if (controller.signal.aborted) {
+        if (attempt < canRetry) {
+          await sleep(400 * (attempt + 1));
+          continue;
+        }
         throw new Error(
           "Превышено время ожидания ответа от сервера (возможно, Render просыпается)"
         );
@@ -134,13 +138,11 @@ export async function apiRequest<T>(
 
       const isNetworkError = err instanceof TypeError;
       if (isNetworkError && attempt < canRetry) {
-        await sleep(350 * (attempt + 1));
+        await sleep(400 * (attempt + 1));
         continue;
       }
 
       throw err instanceof Error ? err : new Error("Неизвестная ошибка запроса");
-    } finally {
-      window.clearTimeout(timer);
     }
   }
 

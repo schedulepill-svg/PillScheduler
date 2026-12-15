@@ -58,28 +58,31 @@ export const styles: Record<string, React.CSSProperties> = {
     border: "1px solid #d1d5db",
     fontSize: 14,
   },
-  tabs: {
+  menuBar: {
     display: "flex",
     gap: 8,
     marginBottom: 14,
     flexWrap: "wrap",
   },
-  tab: {
-    padding: "8px 12px",
+  menuBtn: {
+    padding: "8px 14px",
     borderRadius: 8,
     border: "1px solid #d1d5db",
     background: "#ffffff",
+    color: "#111827",
     cursor: "pointer",
     fontSize: 14,
+    fontWeight: 500,
   },
-  tabActive: {
-    padding: "8px 12px",
+  menuBtnActive: {
+    padding: "8px 14px",
     borderRadius: 8,
-    border: "1px solid #111827",
-    background: "#111827",
+    border: "1px solid #2563eb",
+    background: "#2563eb",
     color: "#ffffff",
     cursor: "pointer",
     fontSize: 14,
+    fontWeight: 600,
   },
   section: {
     display: "flex",

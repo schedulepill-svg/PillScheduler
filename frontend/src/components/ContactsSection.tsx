@@ -10,6 +10,23 @@ interface ContactsSectionProps {
   onSelectContact: (contactId: string) => void;
 }
 
+function copyTextFallback(text: string): boolean {
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
+
 export function ContactsSection({
   contacts,
   selectedContactId,
@@ -31,14 +48,26 @@ export function ContactsSection({
     };
   }, []);
 
+  const markCopied = () => {
+    setCopied(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 2000);
+  };
+
   const handleCopy = async () => {
     if (!inviteInfo?.invite_url) return;
     try {
-      await navigator.clipboard.writeText(inviteInfo.invite_url);
-      setCopied(true);
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopied(false), 2000);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteInfo.invite_url);
+        markCopied();
+        return;
+      }
     } catch {
+      // Переходим к резервному способу копирования ниже
+    }
+    if (copyTextFallback(inviteInfo.invite_url)) {
+      markCopied();
+    } else {
       setCopied(false);
     }
   };
@@ -123,7 +152,7 @@ export function ContactsSection({
                     </small>
                   </div>
                   <span className={`badge ${active ? "bg-light text-primary" : "bg-secondary"}`}>
-                    {active ? "Выбран" : "Выбрать"}
+                    Создать
                   </span>
                 </button>
               );

@@ -12,7 +12,7 @@ import type {
   Reminder,
 } from "./types";
 
-type MenuSection = "create" | "tasks" | "contacts";
+type MenuPage = "create" | "tasks" | "contacts";
 
 function toLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -39,7 +39,7 @@ export function App() {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialTaskId = useMemo(() => extractReminderIdFromUrl(searchParams), [searchParams]);
 
-  const [menu, setMenu] = useState<MenuSection>("tasks");
+  const [page, setPage] = useState<MenuPage>("tasks");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(initialTaskId);
   const [userId, setUserId] = useState<number | null>(null);
 
@@ -55,7 +55,7 @@ export function App() {
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [inviteInfo, setInviteInfo] = useState<InviteLinkInfo | null>(null);
 
-  // Форма создания напоминания
+  // Страница создания напоминания
   const [selectedContactId, setSelectedContactId] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [recipientTgId, setRecipientTgId] = useState("");
@@ -93,37 +93,40 @@ export function App() {
     }
   }, [searchParams]);
 
-  const refreshData = useCallback(async (showSpinner = true) => {
-    if (!userId) return;
-    if (showSpinner) {
-      setLoading(true);
-    }
-    try {
-      const [cList, owned, incoming] = await Promise.all([
-        apiRequest<Contact[]>(`/api/contacts?owner_telegram_id=${userId}`),
-        apiRequest<Reminder[]>(`/api/reminders/owned?owner_telegram_id=${userId}`),
-        apiRequest<Reminder[]>(`/api/reminders/incoming?recipient_telegram_id=${userId}`),
-      ]);
-      setContacts(cList);
-      setOwnedReminders(owned);
-      setIncomingReminders(incoming);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка загрузки данных");
-    } finally {
+  const refreshData = useCallback(
+    async (showSpinner = true) => {
+      if (!userId) return;
       if (showSpinner) {
-        setLoading(false);
+        setLoading(true);
       }
-    }
-  }, [userId]);
+      try {
+        const [cList, owned, incoming] = await Promise.all([
+          apiRequest<Contact[]>(`/api/contacts?owner_telegram_id=${userId}`),
+          apiRequest<Reminder[]>(`/api/reminders/owned?owner_telegram_id=${userId}`),
+          apiRequest<Reminder[]>(`/api/reminders/incoming?recipient_telegram_id=${userId}`),
+        ]);
+        setContacts(cList);
+        setOwnedReminders(owned);
+        setIncomingReminders(incoming);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Ошибка загрузки данных");
+      } finally {
+        if (showSpinner) {
+          setLoading(false);
+        }
+      }
+    },
+    [userId]
+  );
 
   useEffect(() => {
     void refreshData(true);
   }, [refreshData]);
 
-  const handleSelectMenu = (nextMenu: MenuSection) => {
+  const openPage = (nextPage: MenuPage) => {
     clearNotices();
     setActiveTaskId(null);
-    setMenu(nextMenu);
+    setPage(nextPage);
   };
 
   const handleSelectContact = (contactId: string) => {
@@ -133,7 +136,8 @@ export function App() {
     if (contact) {
       setRecipientName(contact.display_name);
       setRecipientTgId(String(contact.recipient_telegram_id));
-      setMenu("create");
+      setActiveTaskId(null);
+      setPage("create");
     }
   };
 
@@ -228,7 +232,7 @@ export function App() {
       setTitle("");
       setBranchesDraft([]);
       setAllowManualNumber(false);
-      setMenu("tasks");
+      setPage("tasks");
       await refreshData(false);
       setSuccessMsg("Напоминание запланировано.");
     } catch (err) {
@@ -303,32 +307,40 @@ export function App() {
     );
   }, [activeTaskId, incomingReminders, ownedReminders]);
 
+  const isCreateActive = !activeTaskId && page === "create";
+  const isTasksActive = !activeTaskId && page === "tasks";
+  const isContactsActive = !activeTaskId && page === "contacts";
+
   return (
     <div className="container py-3" style={{ maxWidth: 680 }}>
-      {/* Главное меню */}
-      <nav className="nav nav-pills nav-fill bg-white p-1 rounded shadow-sm mb-3">
+      {/* Меню с отдельными кнопками перехода по страницам */}
+      <div
+        role="navigation"
+        aria-label="Меню"
+        className="d-flex flex-wrap gap-2 bg-white p-2 rounded shadow-sm mb-3"
+      >
         <button
           type="button"
-          className={`nav-link ${!activeTaskId && menu === "create" ? "active" : ""}`}
-          onClick={() => handleSelectMenu("create")}
+          className={`btn ${isCreateActive ? "btn-primary" : "btn-outline-primary"}`}
+          onClick={() => openPage("create")}
         >
-          Создать напоминание
+          Создать
         </button>
         <button
           type="button"
-          className={`nav-link ${!activeTaskId && menu === "tasks" ? "active" : ""}`}
-          onClick={() => handleSelectMenu("tasks")}
+          className={`btn ${isTasksActive ? "btn-primary" : "btn-outline-primary"}`}
+          onClick={() => openPage("tasks")}
         >
-          Мои задачи
+          Задачи
         </button>
         <button
           type="button"
-          className={`nav-link ${!activeTaskId && menu === "contacts" ? "active" : ""}`}
-          onClick={() => handleSelectMenu("contacts")}
+          className={`btn ${isContactsActive ? "btn-primary" : "btn-outline-primary"}`}
+          onClick={() => openPage("contacts")}
         >
           Контакты
         </button>
-      </nav>
+      </div>
 
       {errorMsg && (
         <div className="alert alert-danger alert-dismissible py-2 small" role="alert">
@@ -359,11 +371,11 @@ export function App() {
           reminder={currentTask}
           loading={loading || userId === null}
           submitting={submittingTask}
-          onBackToMenu={() => handleSelectMenu("tasks")}
+          onBackToMenu={() => openPage("tasks")}
           onSubmitSimple={handleSubmitSimple}
           onSubmitConditional={handleSubmitConditional}
         />
-      ) : menu === "create" ? (
+      ) : page === "create" ? (
         <CreateTab
           contacts={contacts}
           creatingInvite={creatingInvite}
@@ -388,7 +400,7 @@ export function App() {
           onSetBranchesDraft={setBranchesDraft}
           onCreateReminder={(e) => void handleCreateReminder(e)}
         />
-      ) : menu === "tasks" ? (
+      ) : page === "tasks" ? (
         <MyTasksTab
           incomingReminders={incomingReminders}
           ownedReminders={ownedReminders}
