@@ -92,6 +92,16 @@ async def _notify_owner_delivery_failed(reminder: ReminderModel, err_desc: str |
     await send_telegram_message(reminder.owner_telegram_id, msg)
 
 
+async def _notify_owner_expired(reminder: ReminderModel) -> None:
+    deadline_str = normalize_dt(reminder.deadline_at).strftime("%d.%m.%Y %H:%M UTC")
+    msg = (
+        f"⏰ Дедлайн прошёл — задание не выполнено: «{reminder.title}»\n"
+        f"Получатель: {reminder.recipient_name} ({reminder.recipient_telegram_id})\n"
+        f"Дедлайн был: {deadline_str}"
+    )
+    await send_telegram_message(reminder.owner_telegram_id, msg)
+
+
 def _authorize_cron(
     x_cron_secret: str | None,
     authorization: str | None,
@@ -152,6 +162,7 @@ async def cron_dispatch(
     expired_items = list((await db.execute(waiting_stmt)).scalars().all())
     for item in expired_items:
         item.status = "expired"
+        await _notify_owner_expired(item)
     if expired_items:
         await db.commit()
 
