@@ -12,6 +12,7 @@ import type {
   Reminder,
   RepeatMode,
 } from "./types";
+import { toDatetimeLocalValue } from "./utils";
 
 type MenuPage = "create" | "tasks" | "contacts";
 type BsTheme = "light" | "dark";
@@ -60,13 +61,6 @@ function isHexColorDark(hex?: string): boolean | null {
   if ([r, g, b].some((v) => Number.isNaN(v))) return null;
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return luminance < 128;
-}
-
-function toLocalInputValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
 }
 
 function extractReminderIdFromUrl(searchParams: URLSearchParams): string | null {
@@ -126,9 +120,9 @@ export function App() {
   const [recipientName, setRecipientName] = useState("");
   const [recipientTgId, setRecipientTgId] = useState("");
   const [title, setTitle] = useState("");
-  const [remindAtLocal, setRemindAtLocal] = useState(() => toLocalInputValue(new Date()));
+  const [remindAtLocal, setRemindAtLocal] = useState(() => toDatetimeLocalValue(new Date()));
   const [deadlineLocal, setDeadlineLocal] = useState(() =>
-    toLocalInputValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
+    toDatetimeLocalValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
   );
   const [allowManualNumber, setAllowManualNumber] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("once");
@@ -217,6 +211,21 @@ export function App() {
   useEffect(() => {
     void refreshData(true);
   }, [refreshData]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshData(false);
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, [userId, refreshData]);
 
   useEffect(() => {
     if (contacts.length > 0 && !selectedContactId && !recipientTgId) {
@@ -489,6 +498,7 @@ export function App() {
           reminder={currentTask}
           loading={loading || userId === null}
           submitting={submittingTask}
+          showBackButton={!isDirectTaskEntry}
           onBackToMenu={() => openPage("tasks")}
           onSubmitSimple={handleSubmitSimple}
           onSubmitConditional={handleSubmitConditional}

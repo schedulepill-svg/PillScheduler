@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEZONE = "Asia/Almaty"
 
+STATUS_LABELS: dict[str, str] = {
+    "waiting": "Ожидает отметки",
+    "answered": "Выполнено",
+    "expired": "Просрочено",
+}
+
 
 def _resolve_local_timezone() -> ZoneInfo:
     raw_tz = (os.getenv("LOCAL_TIMEZONE") or os.getenv("APP_TIMEZONE") or DEFAULT_TIMEZONE).strip()
@@ -91,10 +97,11 @@ def format_owner_report(
         (b for b in r.branches if str(b.id) == r.selected_branch_id),
         None,
     )
+    status_text = STATUS_LABELS.get(r.status, r.status)
     lines = [
         f"PillScheduler — отчёт по напоминанию: {r.title}",
         f"Получатель: {r.recipient_name} ({r.recipient_telegram_id})",
-        f"Статус: {r.status}",
+        f"Статус: {status_text}",
     ]
     if chosen:
         note = f" ({chosen.report_note})" if chosen.report_note else ""

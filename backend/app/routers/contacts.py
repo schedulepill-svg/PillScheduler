@@ -135,9 +135,16 @@ async def accept_contact_invite(
     if tg_user_id is not None and tg_user_id != payload.respondent_telegram_id:
         raise HTTPException(status_code=403, detail="Forbidden")
 
-    invite = await db.get(ContactInviteModel, payload.token.strip())
+    clean_token = payload.token.strip()
+    if clean_token.startswith("invite_"):
+        clean_token = clean_token[len("invite_") :]
+
+    invite = await db.get(ContactInviteModel, clean_token)
     if not invite:
         raise HTTPException(status_code=404, detail="Invite not found")
+
+    if invite.owner_telegram_id == payload.respondent_telegram_id:
+        raise HTTPException(status_code=400, detail="Cannot accept own invite")
 
     now = utcnow()
     if normalize_dt(invite.expires_at) <= now:
@@ -186,6 +193,9 @@ async def save_contact_from_invite(
 ) -> ContactModel:
     if tg_user_id is not None and tg_user_id != payload.owner_telegram_id:
         raise HTTPException(status_code=403, detail="Forbidden")
+
+    if payload.owner_telegram_id == payload.recipient_telegram_id:
+        raise HTTPException(status_code=400, detail="Cannot save self as contact")
 
     clean_name = payload.display_name.strip() or "Без имени"
     stmt = select(ContactModel).where(

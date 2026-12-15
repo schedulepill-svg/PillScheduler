@@ -32,6 +32,16 @@ def _format_user_name(source: Message | CallbackQuery) -> str:
     return f"TG {user.id}"
 
 
+def _extract_error_detail(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and data.get("detail"):
+            return str(data["detail"])
+    except Exception:
+        pass
+    return f"HTTP {resp.status_code}"
+
+
 async def _post_api_with_retry(path: str, payload: dict[str, object]) -> httpx.Response:
     headers = {"Idempotency-Key": uuid4().hex}
     url = f"{API_BASE_URL}{path}"
@@ -116,7 +126,7 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
             )
         return
 
-    if resp.status_code == 200:
+    if resp.status_code in (200, 201):
         await callback.answer("Данные отправлены")
         if callback.message:
             await callback.message.edit_text(
@@ -124,16 +134,11 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
                 reply_markup=None,
             )
     else:
-        detail = ""
-        try:
-            detail = str(resp.json().get("detail", ""))
-        except Exception:
-            detail = ""
+        detail = _extract_error_detail(resp)
         await callback.answer("Не удалось принять приглашение", show_alert=True)
         if callback.message:
-            suffix = f": {detail}" if detail else f" (код {resp.status_code})"
             await callback.message.edit_text(
-                f"Приглашение не принято{suffix}.",
+                f"Приглашение не принято: {detail}.",
                 reply_markup=None,
             )
 
@@ -171,13 +176,18 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
                 "display_name": display_name,
             },
         )
-        resp.raise_for_status()
     except httpx.HTTPError as exc:
         logger.warning("Failed to save contact via API: %s", type(exc).__name__)
         await callback.answer("Ошибка сохранения", show_alert=True)
         await callback.message.answer(
             "Не удалось сохранить контакт из-за ошибки связи с сервером. Попробуйте ещё раз."
         )
+        return
+
+    if resp.status_code not in (200, 201):
+        detail = _extract_error_detail(resp)
+        logger.warning("Save contact API returned %s: %s", resp.status_code, detail)
+        await callback.answer(f"Ошибка: {detail}", show_alert=True)
         return
 
     await callback.answer("Сохранено в контакты")
