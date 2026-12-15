@@ -27,6 +27,18 @@ function copyTextFallback(text: string): boolean {
   }
 }
 
+function openTelegramTarget(targetUrl: string): void {
+  try {
+    if (typeof window.Telegram?.WebApp?.openTelegramLink === "function") {
+      window.Telegram.WebApp.openTelegramLink(targetUrl);
+      return;
+    }
+  } catch {
+    // Переходим к window.open при ошибке моста
+  }
+  window.open(targetUrl, "_blank", "noopener,noreferrer");
+}
+
 export function ContactsSection({
   contacts,
   selectedContactId,
@@ -42,6 +54,10 @@ export function ContactsSection({
   useEffect(() => {
     setCopied(false);
     setCopyFailed(false);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
   }, [inviteInfo?.invite_url]);
 
   useEffect(() => {
@@ -77,22 +93,18 @@ export function ContactsSection({
     }
   };
 
+  const handleOpenBotChat = () => {
+    if (!inviteInfo?.invite_url) return;
+    openTelegramTarget(inviteInfo.invite_url);
+  };
+
   const handleShare = () => {
     if (!inviteInfo?.invite_url) return;
-    const shareText = `Приглашение в PillScheduler:\n${inviteInfo.invite_url}`;
+    const shareText = "Приглашение в PillScheduler:";
     const url = `https://t.me/share/url?url=${encodeURIComponent(
       inviteInfo.invite_url
     )}&text=${encodeURIComponent(shareText)}`;
-
-    try {
-      if (typeof window.Telegram?.WebApp?.openTelegramLink === "function") {
-        window.Telegram.WebApp.openTelegramLink(url);
-        return;
-      }
-    } catch {
-      // Переходим к window.open при ошибке моста
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
+    openTelegramTarget(url);
   };
 
   return (
@@ -113,10 +125,17 @@ export function ContactsSection({
         {inviteInfo && (
           <div className="p-3 rounded border mb-3">
             <div className="small text-body-secondary mb-1">
-              Приглашение готово — отправьте ссылку другу в Telegram:
+              Приглашение готово — откройте чат с ботом или отправьте ссылку другу в Telegram:
             </div>
             <div className="small text-break font-monospace mb-2">{inviteInfo.invite_url}</div>
             <div className="d-flex gap-2 flex-wrap">
+              <button
+                type="button"
+                className="btn btn-sm btn-success"
+                onClick={handleOpenBotChat}
+              >
+                Открыть чат с ботом
+              </button>
               <button
                 type="button"
                 className="btn btn-sm btn-success"

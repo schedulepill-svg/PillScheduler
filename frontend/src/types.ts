@@ -2,8 +2,15 @@ export const API_URL: string =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
   "https://pillscheduler.onrender.com";
 
-export type ReminderStatus = "waiting" | "answered" | "expired" | (string & {});
+export type ReminderStatus =
+  | "waiting"
+  | "answered"
+  | "expired"
+  | "cancelled"
+  | (string & {});
+
 export type RepeatMode = "once" | "daily";
+export type ReminderKind = "reminder" | "schedule";
 
 export interface Contact {
   id: string;
@@ -31,11 +38,13 @@ export interface Reminder {
   recipient_telegram_id: number;
   recipient_name: string;
   title: string;
+  kind?: ReminderKind;
   remind_at?: string;
   notified_at?: string | null;
   deadline_at: string;
   allow_manual_number: boolean;
   repeat_mode?: RepeatMode;
+  repeat_until?: string | null;
   status: ReminderStatus;
   selected_branch_id: string | null;
   entered_value: number | null;
@@ -70,11 +79,26 @@ export interface CreateReminderPayload {
   recipient_telegram_id: number;
   recipient_name: string;
   title: string;
+  kind?: ReminderKind;
   remind_at?: string;
   deadline_at: string;
   allow_manual_number: boolean;
   repeat_mode?: RepeatMode;
+  repeat_until?: string | null;
   branches: BranchCreatePayload[];
+}
+
+export interface UpdateReminderPayload {
+  recipient_telegram_id?: number;
+  recipient_name?: string;
+  title?: string;
+  kind?: ReminderKind;
+  remind_at?: string;
+  deadline_at?: string;
+  allow_manual_number?: boolean;
+  repeat_mode?: RepeatMode;
+  repeat_until?: string | null;
+  branches?: BranchCreatePayload[];
 }
 
 export interface AnswerReminderPayload {

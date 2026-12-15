@@ -1,11 +1,9 @@
 from datetime import timedelta
 import logging
 import os
-from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +11,7 @@ from app.db import get_db
 from app.models import ContactInviteModel, ContactModel
 from app.schemas import ContactOut, InviteAcceptPayload, InviteCreateOut, InviteSaveContactPayload
 from app.security import normalize_dt, utcnow, verify_telegram_user
+from app.services.telegram import send_telegram_message_with_reason
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"])
 logger = logging.getLogger(__name__)
@@ -28,37 +27,6 @@ def _get_bot_credentials() -> tuple[str, str]:
         raise HTTPException(status_code=500, detail="BOT_USERNAME is not configured")
 
     return bot_token, bot_username
-
-
-async def _post_telegram_message(
-    bot_token: str,
-    chat_id: int,
-    text: str,
-    reply_markup: dict[str, Any] | None = None,
-    error_detail: str = "Failed to send Telegram message",
-) -> None:
-    payload: dict[str, Any] = {
-        "chat_id": chat_id,
-        "text": text,
-    }
-    if reply_markup is not None:
-        payload["reply_markup"] = reply_markup
-
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code != 200:
-                logger.warning(
-                    "Telegram sendMessage failed: chat_id=%s status=%s body=%s",
-                    chat_id,
-                    resp.status_code,
-                    resp.text[:300],
-                )
-                raise HTTPException(status_code=502, detail=error_detail)
-    except httpx.HTTPError as exc:
-        logger.warning("Telegram HTTP error: chat_id=%s error=%s", chat_id, type(exc).__name__)
-        raise HTTPException(status_code=502, detail=error_detail) from exc
 
 
 @router.get("", response_model=list[ContactOut])
@@ -87,7 +55,7 @@ async def create_contact_invite(
     if tg_user_id is not None and tg_user_id != owner_telegram_id:
         raise HTTPException(status_code=403, detail="Forbidden")
 
-    bot_token, bot_username = _get_bot_credentials()
+    _bot_token, bot_username = _get_bot_credentials()
 
     now = utcnow()
     expires_at = now + timedelta(days=7)
@@ -111,17 +79,20 @@ async def create_contact_invite(
     )
     reply_markup = {
         "inline_keyboard": [
-            [{"text": "Открыть приглашение", "url": invite_url}]
+            [{"text": "Открыть чат с ботом", "url": invite_url}]
         ]
     }
 
-    await _post_telegram_message(
-        bot_token=bot_token,
+    sent, _err = await send_telegram_message_with_reason(
         chat_id=owner_telegram_id,
         text=message_text,
         reply_markup=reply_markup,
-        error_detail="Failed to send invite link message to owner",
     )
+    if not sent:
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to send invite link message to owner",
+        )
 
     return InviteCreateOut(
         token=token,
@@ -162,7 +133,7 @@ async def accept_contact_invite(
     if invite.used_at is not None:
         raise HTTPException(status_code=409, detail="Invite already used")
 
-    bot_token, _ = _get_bot_credentials()
+    _get_bot_credentials()
 
     clean_name = payload.respondent_name.strip() or "Без имени"
     callback_data = f"save_c:{invite.owner_telegram_id}:{payload.respondent_telegram_id}"
@@ -180,13 +151,16 @@ async def accept_contact_invite(
         ]
     }
 
-    await _post_telegram_message(
-        bot_token=bot_token,
+    sent, _err = await send_telegram_message_with_reason(
         chat_id=invite.owner_telegram_id,
         text=text,
         reply_markup=reply_markup,
-        error_detail="Failed to send Telegram message to owner",
     )
+    if not sent:
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to send Telegram message to owner",
+        )
 
     invite.used_at = now
     await db.commit()

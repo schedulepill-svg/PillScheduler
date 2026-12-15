@@ -99,12 +99,15 @@ def _verify_init_data(init_data: str, bot_token: str) -> int | None:
 
 async def verify_telegram_user(
     x_telegram_init_data: str | None = Header(default=None),
+    x_bot_token: str | None = Header(default=None),
 ) -> int | None:
     strict = os.getenv("STRICT_INIT_DATA", "").strip() == "1"
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     cleaned_init_data = (x_telegram_init_data or "").strip()
 
     if not cleaned_init_data:
+        if x_bot_token and bot_token and hmac.compare_digest(x_bot_token.strip(), bot_token):
+            return None
         if strict:
             raise HTTPException(status_code=401, detail="Missing X-Telegram-Init-Data")
         return None

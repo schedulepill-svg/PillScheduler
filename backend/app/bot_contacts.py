@@ -43,7 +43,11 @@ def _extract_error_detail(resp: httpx.Response) -> str:
 
 
 async def _post_api_with_retry(path: str, payload: dict[str, object]) -> httpx.Response:
-    headers = {"Idempotency-Key": uuid4().hex}
+    headers: dict[str, str] = {"Idempotency-Key": uuid4().hex}
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    if bot_token:
+        headers["X-Bot-Token"] = bot_token
+
     url = f"{API_BASE_URL}{path}"
     async with httpx.AsyncClient(timeout=12.0) as client:
         for attempt in range(2):

@@ -1,7 +1,12 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { apiRequest } from "./api";
+import {
+  apiRequest,
+  cancelReminderRequest,
+  deleteReminderRequest,
+  updateReminderRequest,
+} from "./api";
 import { ContactsSection } from "./components/ContactsSection";
-import { CreateTab } from "./components/CreateTab";
+import { CreateTab, type TaskKind } from "./components/CreateTab";
 import { MyTasksTab } from "./components/MyTasksTab";
 import { TaskDetailPage } from "./components/TaskDetailPage";
 import type {
@@ -92,6 +97,25 @@ function detectTheme(): BsTheme {
   return "light";
 }
 
+function toLocalDateInputValue(isoOrDate: string | Date): string {
+  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return "";
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function endOfLocalDayIso(dateStr: string): string | null {
+  const trimmed = dateStr.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
+  const [year, month, day] = parts;
+  const dt = new Date(year, month - 1, day, 23, 59, 59, 999);
+  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+}
+
 export function App() {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialTaskId = useMemo(() => extractReminderIdFromUrl(searchParams), [searchParams]);
@@ -115,7 +139,10 @@ export function App() {
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [inviteInfo, setInviteInfo] = useState<InviteLinkInfo | null>(null);
 
-  // Страница создания напоминания
+  // Редактирование существующей задачи
+  const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
+
+  // Страница создания / редактирования задачи
   const [selectedContactId, setSelectedContactId] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [recipientTgId, setRecipientTgId] = useState("");
@@ -126,6 +153,8 @@ export function App() {
   );
   const [allowManualNumber, setAllowManualNumber] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("once");
+  const [repeatUntilDate, setRepeatUntilDate] = useState("");
+  const [taskKind, setTaskKind] = useState<TaskKind>("reminder");
   const [branchesDraft, setBranchesDraft] = useState<BranchDraft[]>([]);
   const [creatingReminder, setCreatingReminder] = useState(false);
 
@@ -228,18 +257,21 @@ export function App() {
   }, [userId, refreshData]);
 
   useEffect(() => {
-    if (contacts.length > 0 && !selectedContactId && !recipientTgId) {
+    if (contacts.length > 0 && !selectedContactId && !recipientTgId && !editingReminderId) {
       const first = contacts[0];
       setSelectedContactId(first.id);
       setRecipientName(first.display_name);
       setRecipientTgId(String(first.recipient_telegram_id));
     }
-  }, [contacts, selectedContactId, recipientTgId]);
+  }, [contacts, selectedContactId, recipientTgId, editingReminderId]);
 
   const openPage = (nextPage: MenuPage) => {
     clearNotices();
     setActiveTaskId(null);
     setIsDirectTaskEntry(false);
+    if (nextPage !== "create") {
+      setEditingReminderId(null);
+    }
     setPage(nextPage);
   };
 
@@ -267,6 +299,78 @@ export function App() {
     setRecipientTgId(val);
     if (selectedContactId) {
       setSelectedContactId("");
+    }
+  };
+
+  const handleStartEditReminder = (reminder: Reminder) => {
+    clearNotices();
+    setActiveTaskId(null);
+    setIsDirectTaskEntry(false);
+    setEditingReminderId(reminder.id);
+
+    const matchedContact = contacts.find(
+      (c) => c.recipient_telegram_id === reminder.recipient_telegram_id
+    );
+    setSelectedContactId(matchedContact ? matchedContact.id : "");
+    setRecipientName(reminder.recipient_name || "");
+    setRecipientTgId(String(reminder.recipient_telegram_id));
+    setTitle(reminder.title);
+    setRemindAtLocal(
+      toDatetimeLocalValue(reminder.remind_at ? new Date(reminder.remind_at) : new Date())
+    );
+    setDeadlineLocal(toDatetimeLocalValue(new Date(reminder.deadline_at)));
+    setAllowManualNumber(Boolean(reminder.allow_manual_number));
+    setRepeatMode(reminder.repeat_mode || "once");
+
+    const rawUntil =
+      "repeat_until" in reminder && typeof reminder.repeat_until === "string"
+        ? reminder.repeat_until
+        : null;
+    setRepeatUntilDate(rawUntil ? toLocalDateInputValue(rawUntil) : "");
+
+    const rawKind =
+      "kind" in reminder && reminder.kind === "schedule" ? "schedule" : "reminder";
+    setTaskKind(rawKind);
+
+    setBranchesDraft(
+      reminder.branches.map((b, idx) => ({
+        branch_key: b.branch_key || `branch_${idx + 1}`,
+        label: b.label,
+        min_value: b.min_value !== null && b.min_value !== undefined ? String(b.min_value) : "",
+        max_value: b.max_value !== null && b.max_value !== undefined ? String(b.max_value) : "",
+        user_reply: b.user_reply || "Принято",
+        report_note: b.report_note || b.label,
+      }))
+    );
+
+    setPage("create");
+  };
+
+  const handleCancelReminder = async (reminderId: string) => {
+    clearNotices();
+    try {
+      await cancelReminderRequest<Reminder>(reminderId);
+      await refreshData(false);
+      setSuccessMsg("Задача остановлена.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка остановки задачи");
+    }
+  };
+
+  const handleDeleteReminder = async (reminderId: string) => {
+    clearNotices();
+    try {
+      await deleteReminderRequest(reminderId);
+      if (editingReminderId === reminderId) {
+        setEditingReminderId(null);
+      }
+      if (activeTaskId === reminderId) {
+        setActiveTaskId(null);
+      }
+      await refreshData(false);
+      setSuccessMsg("Задача удалена.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка удаления задачи");
     }
   };
 
@@ -313,53 +417,102 @@ export function App() {
     }
 
     const remindDate = new Date(remindAtLocal);
-    const deadlineDate = new Date(deadlineLocal);
+    const effectiveDeadlineLocal =
+      taskKind === "schedule" && !deadlineLocal
+        ? toDatetimeLocalValue(new Date(remindDate.getTime() + 60 * 60 * 1000))
+        : deadlineLocal;
+    const deadlineDate = new Date(effectiveDeadlineLocal);
+
     if (Number.isNaN(remindDate.getTime()) || Number.isNaN(deadlineDate.getTime())) {
       setErrorMsg("Некорректные дата и время.");
       return;
     }
-    if (deadlineDate.getTime() < remindDate.getTime()) {
+    if (taskKind !== "schedule" && deadlineDate.getTime() < remindDate.getTime()) {
       setErrorMsg("Дедлайн не может быть раньше времени напоминания.");
       return;
     }
 
+    const repeatUntilIso =
+      repeatMode === "daily" ? endOfLocalDayIso(repeatUntilDate) : null;
+
     setCreatingReminder(true);
     try {
-      const payload: CreateReminderPayload = {
-        owner_telegram_id: userId,
-        recipient_telegram_id: parsedTgId,
-        recipient_name: resolvedName,
-        title: title.trim(),
-        remind_at: remindDate.toISOString(),
-        deadline_at: deadlineDate.toISOString(),
-        allow_manual_number: allowManualNumber,
-        repeat_mode: repeatMode,
-        branches: branchesDraft.map((b, idx) => ({
-          branch_key: b.branch_key || `branch_${idx + 1}`,
-          sort_order: idx,
-          label: b.label || `Вариант ${idx + 1}`,
-          min_value: b.min_value.trim() !== "" ? Number(b.min_value) : null,
-          max_value: b.max_value.trim() !== "" ? Number(b.max_value) : null,
-          user_reply: b.user_reply || "Принято",
-          report_note: b.report_note || b.label,
-        })),
-      };
+      const formattedBranches =
+        taskKind === "schedule"
+          ? []
+          : branchesDraft.map((b, idx) => ({
+              branch_key: b.branch_key || `branch_${idx + 1}`,
+              sort_order: idx,
+              label: b.label || `Вариант ${idx + 1}`,
+              min_value: b.min_value.trim() !== "" ? Number(b.min_value) : null,
+              max_value: b.max_value.trim() !== "" ? Number(b.max_value) : null,
+              user_reply: b.user_reply || "Принято",
+              report_note: b.report_note || b.label,
+            }));
 
-      await apiRequest<Reminder>("/api/reminders", {
-        method: "POST",
-        body: JSON.stringify(payload),
-        idempotent: true,
-      });
+      if (editingReminderId) {
+        const updateBody = {
+          recipient_telegram_id: parsedTgId,
+          recipient_name: resolvedName,
+          title: title.trim(),
+          kind: taskKind,
+          remind_at: remindDate.toISOString(),
+          deadline_at:
+            deadlineDate.getTime() > remindDate.getTime()
+              ? deadlineDate.toISOString()
+              : new Date(remindDate.getTime() + 60 * 60 * 1000).toISOString(),
+          allow_manual_number: taskKind === "schedule" ? false : allowManualNumber,
+          repeat_mode: repeatMode,
+          repeat_until: repeatUntilIso,
+          branches: formattedBranches,
+        };
+        await updateReminderRequest<Reminder, typeof updateBody>(
+          editingReminderId,
+          updateBody
+        );
+        setEditingReminderId(null);
+        setSuccessMsg("Изменения сохранены.");
+      } else {
+        const payload: CreateReminderPayload & {
+          kind?: TaskKind;
+          repeat_until?: string | null;
+        } = {
+          owner_telegram_id: userId,
+          recipient_telegram_id: parsedTgId,
+          recipient_name: resolvedName,
+          title: title.trim(),
+          kind: taskKind,
+          remind_at: remindDate.toISOString(),
+          deadline_at:
+            deadlineDate.getTime() > remindDate.getTime()
+              ? deadlineDate.toISOString()
+              : new Date(remindDate.getTime() + 60 * 60 * 1000).toISOString(),
+          allow_manual_number: taskKind === "schedule" ? false : allowManualNumber,
+          repeat_mode: repeatMode,
+          repeat_until: repeatUntilIso,
+          branches: formattedBranches,
+        };
+
+        await apiRequest<Reminder>("/api/reminders", {
+          method: "POST",
+          body: JSON.stringify(payload),
+          idempotent: true,
+        });
+        setSuccessMsg(
+          taskKind === "schedule" ? "График приёма создан." : "Напоминание запланировано."
+        );
+      }
 
       setTitle("");
       setBranchesDraft([]);
       setAllowManualNumber(false);
       setRepeatMode("once");
+      setRepeatUntilDate("");
+      setTaskKind("reminder");
       setPage("tasks");
       await refreshData(false);
-      setSuccessMsg("Напоминание запланировано.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка создания напоминания");
+      setErrorMsg(err instanceof Error ? err.message : "Ошибка сохранения задачи");
     } finally {
       setCreatingReminder(false);
     }
@@ -446,7 +599,7 @@ export function App() {
                 className={`btn flex-fill ${isCreateActive ? "btn-success" : "btn-outline-success"}`}
                 onClick={() => openPage("create")}
               >
-                Создать
+                {editingReminderId ? "Редактирование" : "Создать"}
               </button>
               <button
                 type="button"
@@ -517,6 +670,8 @@ export function App() {
           deadlineLocal={deadlineLocal}
           allowManualNumber={allowManualNumber}
           repeatMode={repeatMode}
+          repeatUntilDate={repeatUntilDate}
+          taskKind={taskKind}
           branchesDraft={branchesDraft}
           creatingReminder={creatingReminder}
           onSelectContact={handleSelectContact}
@@ -527,6 +682,8 @@ export function App() {
           onChangeDeadlineLocal={setDeadlineLocal}
           onChangeAllowManualNumber={setAllowManualNumber}
           onChangeRepeatMode={setRepeatMode}
+          onChangeRepeatUntilDate={setRepeatUntilDate}
+          onChangeTaskKind={setTaskKind}
           onSetBranchesDraft={setBranchesDraft}
           onCreateReminder={(e) => void handleCreateReminder(e)}
         />
@@ -539,6 +696,9 @@ export function App() {
             setIsDirectTaskEntry(false);
             setActiveTaskId(id);
           }}
+          onEditReminder={handleStartEditReminder}
+          onCancelReminder={(id) => void handleCancelReminder(id)}
+          onDeleteReminder={(id) => void handleDeleteReminder(id)}
         />
       ) : (
         <ContactsSection
@@ -549,6 +709,7 @@ export function App() {
           onCreateInvite={() => void handleCreateInvite()}
           onSelectContact={(id) => {
             handleSelectContact(id);
+            setEditingReminderId(null);
             setPage("create");
           }}
         />

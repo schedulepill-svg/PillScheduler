@@ -63,10 +63,17 @@ export function TaskDetailPage({
     );
   }
 
+  const isSchedule = "kind" in reminder && reminder.kind === "schedule";
+  const repeatUntil =
+    "repeat_until" in reminder && typeof reminder.repeat_until === "string" && reminder.repeat_until
+      ? reminder.repeat_until
+      : null;
+
   const sortedBranches = [...reminder.branches].sort((a, b) => a.sort_order - b.sort_order);
   const isConditional =
-    reminder.allow_manual_number ||
-    sortedBranches.some((b) => b.min_value !== null || b.max_value !== null);
+    !isSchedule &&
+    (reminder.allow_manual_number ||
+      sortedBranches.some((b) => b.min_value !== null || b.max_value !== null));
 
   const trimmedVal = enteredValue.trim();
   const parsedVal =
@@ -105,6 +112,26 @@ export function TaskDetailPage({
     await onSubmitConditional(reminder, parsedVal, complaints.trim() || null);
   };
 
+  const statusBadgeClass =
+    reminder.status === "waiting"
+      ? "text-bg-warning"
+      : reminder.status === "answered"
+      ? "text-bg-success"
+      : reminder.status === "cancelled"
+      ? "text-bg-secondary"
+      : "text-bg-danger";
+
+  const statusBadgeText =
+    reminder.status === "waiting"
+      ? isSchedule
+        ? "График приёма"
+        : "Ожидает отметки"
+      : reminder.status === "answered"
+      ? "Выполнено"
+      : reminder.status === "cancelled"
+      ? "Остановлено"
+      : "Просрочено";
+
   return (
     <div className="card shadow-sm">
       <div className="card-body">
@@ -114,33 +141,31 @@ export function TaskDetailPage({
               ← К задачам
             </button>
           ) : (
-            <span className="small text-body-secondary">Отметка задания</span>
+            <span className="small text-body-secondary">
+              {isSchedule ? "График приёма" : "Отметка задания"}
+            </span>
           )}
-          <div className="d-flex align-items-center gap-2">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            {isSchedule && (
+              <span className="badge text-bg-info">Только просмотр</span>
+            )}
             {reminder.repeat_mode === "daily" && (
               <span className="badge text-bg-secondary">Ежедневно</span>
             )}
-            <span
-              className={`badge ${
-                reminder.status === "waiting"
-                  ? "text-bg-warning"
-                  : reminder.status === "answered"
-                  ? "text-bg-success"
-                  : "text-bg-danger"
-              }`}
-            >
-              {reminder.status === "waiting"
-                ? "Ожидает отметки"
-                : reminder.status === "answered"
-                ? "Выполнено"
-                : "Просрочено"}
-            </span>
+            <span className={`badge ${statusBadgeClass}`}>{statusBadgeText}</span>
           </div>
         </div>
 
         <h4 className="card-title mb-2">{reminder.title}</h4>
         <div className="small text-body-secondary mb-3">
-          Дедлайн: {formatDateTime(reminder.deadline_at)}
+          {isSchedule ? (
+            <>Время: {formatDateTime(reminder.remind_at || reminder.deadline_at)}</>
+          ) : (
+            <>Дедлайн: {formatDateTime(reminder.deadline_at)}</>
+          )}
+          {repeatUntil && (
+            <> • До {formatDateTime(repeatUntil)} включительно</>
+          )}
         </div>
 
         {localError && (
@@ -149,10 +174,21 @@ export function TaskDetailPage({
           </div>
         )}
 
-        {isDone ? (
+        {isSchedule ? (
+          <div className="p-3 rounded border">
+            <div className="fw-medium mb-1">Режим просмотра расписания</div>
+            <div className="small text-body-secondary">
+              Этот пункт настроен как график приёма: подтверждение и ввод значений не требуются.
+            </div>
+          </div>
+        ) : isDone ? (
           <div className="p-3 rounded border">
             <div className="fw-medium mb-1">
-              {reminder.status === "answered" ? "Задание отмечено" : "Время задания истекло"}
+              {reminder.status === "answered"
+                ? "Задание отмечено"
+                : reminder.status === "cancelled"
+                ? "Задание остановлено"
+                : "Время задания истекло"}
             </div>
             {reminder.entered_value !== null && (
               <div className="small">Введённое значение: {reminder.entered_value}</div>

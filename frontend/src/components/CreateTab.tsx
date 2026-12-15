@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import type { BranchDraft, Contact, InviteLinkInfo, RepeatMode } from "../types";
 
-type ScenarioMode = "simple" | "binary";
+export type TaskKind = "reminder" | "schedule";
+type ScenarioMode = "simple" | "binary" | "schedule";
 type CompareOp = "gt" | "gte" | "lt" | "lte";
 
 interface CreateTabProps {
@@ -18,6 +19,8 @@ interface CreateTabProps {
   deadlineLocal: string;
   allowManualNumber: boolean;
   repeatMode?: RepeatMode;
+  repeatUntilDate?: string;
+  taskKind?: TaskKind;
   branchesDraft: BranchDraft[];
   creatingReminder: boolean;
 
@@ -29,6 +32,8 @@ interface CreateTabProps {
   onChangeDeadlineLocal: (value: string) => void;
   onChangeAllowManualNumber: (checked: boolean) => void;
   onChangeRepeatMode?: (mode: RepeatMode) => void;
+  onChangeRepeatUntilDate?: (dateStr: string) => void;
+  onChangeTaskKind?: (kind: TaskKind) => void;
   onSetBranchesDraft: (branches: BranchDraft[]) => void;
   onCreateReminder: (e: React.FormEvent) => void;
 }
@@ -120,6 +125,8 @@ export function CreateTab({
   remindAtLocal,
   deadlineLocal,
   repeatMode,
+  repeatUntilDate,
+  taskKind,
   branchesDraft,
   creatingReminder,
   onSelectContact,
@@ -130,11 +137,16 @@ export function CreateTab({
   onChangeDeadlineLocal,
   onChangeAllowManualNumber,
   onChangeRepeatMode,
+  onChangeRepeatUntilDate,
+  onChangeTaskKind,
   onSetBranchesDraft,
   onCreateReminder,
 }: CreateTabProps) {
-  const [mode, setMode] = useState<ScenarioMode>("simple");
+  const [mode, setMode] = useState<ScenarioMode>(
+    taskKind === "schedule" ? "schedule" : "simple"
+  );
   const [internalRepeat, setInternalRepeat] = useState<RepeatMode>("once");
+  const [internalRepeatUntil, setInternalRepeatUntil] = useState<string>("");
   const [op, setOp] = useState<CompareOp>("gt");
   const [threshold, setThreshold] = useState("90");
   const [trueAction, setTrueAction] = useState("Выпей таблетку Х");
@@ -142,10 +154,20 @@ export function CreateTab({
 
   const hasContacts = contacts.length > 0;
   const activeRepeat: RepeatMode = repeatMode ?? internalRepeat;
+  const activeRepeatUntil: string = repeatUntilDate ?? internalRepeatUntil;
 
   const handleRepeatChange = (next: RepeatMode) => {
     setInternalRepeat(next);
     onChangeRepeatMode?.(next);
+    if (next === "once") {
+      setInternalRepeatUntil("");
+      onChangeRepeatUntilDate?.("");
+    }
+  };
+
+  const handleRepeatUntilChange = (nextDate: string) => {
+    setInternalRepeatUntil(nextDate);
+    onChangeRepeatUntilDate?.(nextDate);
   };
 
   const syncMode = (
@@ -156,17 +178,23 @@ export function CreateTab({
     nextFalse = falseAction
   ) => {
     setMode(nextMode);
-    if (nextMode === "simple") {
+    if (nextMode === "schedule") {
+      onChangeTaskKind?.("schedule");
+      onChangeAllowManualNumber(false);
+      onSetBranchesDraft([]);
+    } else if (nextMode === "simple") {
+      onChangeTaskKind?.("reminder");
       onChangeAllowManualNumber(false);
       onSetBranchesDraft(buildSimpleBranches());
     } else {
+      onChangeTaskKind?.("reminder");
       onChangeAllowManualNumber(true);
       onSetBranchesDraft(buildBinaryBranches(nextOp, nextThreshold, nextTrue, nextFalse));
     }
   };
 
   useEffect(() => {
-    if (branchesDraft.length === 0 || (branchesDraft.length === 1 && !branchesDraft[0].label)) {
+    if (mode !== "schedule" && (branchesDraft.length === 0 || (branchesDraft.length === 1 && !branchesDraft[0].label))) {
       syncMode("simple");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -175,7 +203,9 @@ export function CreateTab({
   return (
     <form onSubmit={onCreateReminder} className="card shadow-sm">
       <div className="card-body">
-        <h5 className="card-title mb-3">Новое напоминание</h5>
+        <h5 className="card-title mb-3">
+          {mode === "schedule" ? "Новый график приёма" : "Новое напоминание"}
+        </h5>
 
         {hasContacts ? (
           <div className="mb-3">
@@ -251,7 +281,9 @@ export function CreateTab({
             value={title}
             onChange={(e) => onChangeTitle(e.target.value)}
             placeholder={
-              mode === "simple"
+              mode === "schedule"
+                ? "Например, Курс витамина D3 — утренний приём"
+                : mode === "simple"
                 ? "Например, 9:00 Престанс 2,5 мг"
                 : "Например, Измерить давление"
             }
@@ -259,8 +291,10 @@ export function CreateTab({
         </div>
 
         <div className="row g-2 mb-3">
-          <div className="col-12 col-sm-6">
-            <label className="form-label small text-body-secondary">Когда отправить (время)</label>
+          <div className={mode === "schedule" ? "col-12" : "col-12 col-sm-6"}>
+            <label className="form-label small text-body-secondary">
+              {mode === "schedule" ? "Время отправки" : "Когда отправить (время)"}
+            </label>
             <input
               type="datetime-local"
               className="form-control"
@@ -268,15 +302,17 @@ export function CreateTab({
               onChange={(e) => onChangeRemindAtLocal(e.target.value)}
             />
           </div>
-          <div className="col-12 col-sm-6">
-            <label className="form-label small text-body-secondary">Дедлайн ответа</label>
-            <input
-              type="datetime-local"
-              className="form-control"
-              value={deadlineLocal}
-              onChange={(e) => onChangeDeadlineLocal(e.target.value)}
-            />
-          </div>
+          {mode !== "schedule" && (
+            <div className="col-12 col-sm-6">
+              <label className="form-label small text-body-secondary">Дедлайн ответа</label>
+              <input
+                type="datetime-local"
+                className="form-control"
+                value={deadlineLocal}
+                onChange={(e) => onChangeDeadlineLocal(e.target.value)}
+              />
+            </div>
+          )}
         </div>
 
         <div className="mb-3">
@@ -301,10 +337,24 @@ export function CreateTab({
               Каждый день
             </button>
           </div>
+
+          {activeRepeat === "daily" && (
+            <div className="mt-2">
+              <label className="form-label small text-body-secondary">
+                Повторять до (включительно)
+              </label>
+              <input
+                type="date"
+                className="form-control form-control-sm"
+                value={activeRepeatUntil}
+                onChange={(e) => handleRepeatUntilChange(e.target.value)}
+              />
+            </div>
+          )}
         </div>
 
         <div className="mb-3">
-          <label className="form-label small text-body-secondary d-block">Тип задачи</label>
+          <label className="form-label small text-body-secondary d-block">Режим и тип задачи</label>
           <div className="btn-group w-100" role="group">
             <button
               type="button"
@@ -313,7 +363,7 @@ export function CreateTab({
               }`}
               onClick={() => syncMode("simple")}
             >
-              Обычное (Принято / Пропущено)
+              Обычное
             </button>
             <button
               type="button"
@@ -322,9 +372,23 @@ export function CreateTab({
               }`}
               onClick={() => syncMode("binary")}
             >
-              С условием по числу
+              По числу
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${
+                mode === "schedule" ? "btn-success" : "btn-outline-success"
+              }`}
+              onClick={() => syncMode("schedule")}
+            >
+              График приёма
             </button>
           </div>
+          {mode === "schedule" && (
+            <div className="form-text small">
+              Только просмотр расписания — без кнопки отметки действия.
+            </div>
+          )}
         </div>
 
         {mode === "binary" && (
@@ -398,7 +462,11 @@ export function CreateTab({
         )}
 
         <button type="submit" className="btn btn-success w-100" disabled={creatingReminder}>
-          {creatingReminder ? "Создание..." : "Создать напоминание"}
+          {creatingReminder
+            ? "Создание..."
+            : mode === "schedule"
+            ? "Отправить график приёма"
+            : "Создать напоминание"}
         </button>
       </div>
     </form>

@@ -72,11 +72,36 @@ class ReminderCreate(BaseModel):
     recipient_telegram_id: int
     recipient_name: str = Field(min_length=1)
     title: str = Field(min_length=1)
+    kind: Literal["reminder", "schedule"] = "reminder"
     remind_at: datetime | None = None
     deadline_at: datetime
     allow_manual_number: bool = False
     repeat_mode: Literal["once", "daily"] = "once"
-    branches: list[BranchCreate] = Field(min_length=1)
+    repeat_until: datetime | None = None
+    branches: list[BranchCreate] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_reminder(self) -> "ReminderCreate":
+        if self.kind == "reminder" and len(self.branches) == 0:
+            raise ValueError("branches must contain at least one item for reminder")
+        if self.repeat_until is not None:
+            anchor = self.remind_at or self.deadline_at
+            if self.repeat_until < anchor:
+                raise ValueError("repeat_until must not be earlier than start time")
+        return self
+
+
+class ReminderUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1)
+    recipient_telegram_id: int | None = None
+    recipient_name: str | None = Field(default=None, min_length=1)
+    kind: Literal["reminder", "schedule"] | None = None
+    remind_at: datetime | None = None
+    deadline_at: datetime | None = None
+    allow_manual_number: bool | None = None
+    repeat_mode: Literal["once", "daily"] | None = None
+    repeat_until: datetime | None = None
+    branches: list[BranchCreate] | None = None
 
 
 class ReminderOut(BaseModel):
@@ -85,12 +110,14 @@ class ReminderOut(BaseModel):
     recipient_telegram_id: int
     recipient_name: str
     title: str
+    kind: Literal["reminder", "schedule"] = "reminder"
     remind_at: datetime | None = None
     notified_at: datetime | None = None
     deadline_at: datetime
     allow_manual_number: bool
     repeat_mode: Literal["once", "daily"] = "once"
-    status: Literal["waiting", "answered", "expired"]
+    repeat_until: datetime | None = None
+    status: Literal["waiting", "answered", "expired", "cancelled"]
     selected_branch_id: str | None
     entered_value: float | None
     answered_at: datetime | None

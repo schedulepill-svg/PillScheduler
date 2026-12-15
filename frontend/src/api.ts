@@ -178,3 +178,33 @@ export async function apiRequest<T>(
 
   throw new Error("Неизвестная ошибка запроса");
 }
+
+export function updateReminderRequest<TResponse, TPayload>(
+  reminderId: string,
+  payload: TPayload
+): Promise<TResponse> {
+  return apiRequest<TResponse>(`/api/reminders/${encodeURIComponent(reminderId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+    idempotent: true,
+  });
+}
+
+export function cancelReminderRequest<TResponse>(
+  reminderId: string
+): Promise<TResponse> {
+  return apiRequest<TResponse>(
+    `/api/reminders/${encodeURIComponent(reminderId)}/cancel`,
+    {
+      method: "POST",
+      idempotent: true,
+    }
+  );
+}
+
+export function deleteReminderRequest(reminderId: string): Promise<void> {
+  return apiRequest<void>(`/api/reminders/${encodeURIComponent(reminderId)}`, {
+    method: "DELETE",
+    idempotent: true,
+  });
+}

@@ -17,6 +17,7 @@ STATUS_LABELS: dict[str, str] = {
     "waiting": "Ожидает отметки",
     "answered": "Выполнено",
     "expired": "Просрочено",
+    "cancelled": "Остановлено",
 }
 
 
@@ -112,8 +113,10 @@ def format_owner_report(
 ) -> str:
     chosen = _resolve_branch(r)
     status_text = STATUS_LABELS.get(r.status, r.status)
+    kind = getattr(r, "kind", "reminder")
+    header_prefix = "графику приёма" if kind == "schedule" else "напоминанию"
     lines = [
-        f"PillScheduler — отчёт по напоминанию: {r.title}",
+        f"PillScheduler — отчёт по {header_prefix}: {r.title}",
         f"Получатель: {r.recipient_name} ({r.recipient_telegram_id})",
         f"Статус: {status_text}",
     ]
@@ -126,5 +129,6 @@ def format_owner_report(
         lines.append(f"Жалобы: {complaints.strip()}")
     if r.answered_at is not None:
         lines.append(f"Ответ получен: {_format_local_datetime(r.answered_at)}")
-    lines.append(f"Дедлайн: {_format_local_datetime(r.deadline_at)}")
+    if kind != "schedule":
+        lines.append(f"Дедлайн: {_format_local_datetime(r.deadline_at)}")
     return "\n".join(lines)

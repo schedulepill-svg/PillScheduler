@@ -27,10 +27,13 @@ logger = logging.getLogger(__name__)
 
 async def _ensure_schema_columns() -> None:
     statements = [
+        "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'reminder'",
         "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ",
         "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ",
         "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS repeat_mode VARCHAR(16) NOT NULL DEFAULT 'once'",
+        "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS repeat_until TIMESTAMPTZ",
         "UPDATE reminders SET remind_at = created_at WHERE remind_at IS NULL",
+        "UPDATE reminders SET kind = 'reminder' WHERE kind IS NULL",
         "UPDATE reminders SET repeat_mode = 'once' WHERE repeat_mode IS NULL",
     ]
     async with engine.begin() as conn:
