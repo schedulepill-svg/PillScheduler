@@ -1,6 +1,8 @@
+from datetime import datetime, timezone
 import logging
 import os
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -8,6 +10,22 @@ from app.models import ReminderModel
 from app.security import normalize_dt
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_TIMEZONE = "Asia/Almaty"
+
+
+def _resolve_local_timezone() -> ZoneInfo:
+    raw_tz = (os.getenv("LOCAL_TIMEZONE") or os.getenv("APP_TIMEZONE") or DEFAULT_TIMEZONE).strip()
+    try:
+        return ZoneInfo(raw_tz)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo(DEFAULT_TIMEZONE)
+
+
+def _format_local_datetime(dt: datetime) -> str:
+    aware_utc = normalize_dt(dt).astimezone(timezone.utc)
+    local_dt = aware_utc.astimezone(_resolve_local_timezone())
+    return local_dt.strftime("%d.%m.%Y %H:%M")
 
 
 async def send_telegram_message_with_reason(
@@ -86,6 +104,6 @@ def format_owner_report(
     if complaints and complaints.strip():
         lines.append(f"Жалобы: {complaints.strip()}")
     if r.answered_at is not None:
-        lines.append(f"Ответ получен: {normalize_dt(r.answered_at).isoformat()}")
-    lines.append(f"Дедлайн: {normalize_dt(r.deadline_at).isoformat()}")
+        lines.append(f"Ответ получен: {_format_local_datetime(r.answered_at)}")
+    lines.append(f"Дедлайн: {_format_local_datetime(r.deadline_at)}")
     return "\n".join(lines)

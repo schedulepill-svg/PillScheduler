@@ -10,6 +10,7 @@ import type {
   CreateReminderPayload,
   InviteLinkInfo,
   Reminder,
+  RepeatMode,
 } from "./types";
 
 type MenuPage = "create" | "tasks" | "contacts";
@@ -65,6 +66,7 @@ export function App() {
     toLocalInputValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
   );
   const [allowManualNumber, setAllowManualNumber] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>("once");
   const [branchesDraft, setBranchesDraft] = useState<BranchDraft[]>([]);
   const [creatingReminder, setCreatingReminder] = useState(false);
 
@@ -212,6 +214,7 @@ export function App() {
         remind_at: remindDate.toISOString(),
         deadline_at: deadlineDate.toISOString(),
         allow_manual_number: allowManualNumber,
+        repeat_mode: repeatMode,
         branches: branchesDraft.map((b, idx) => ({
           branch_key: b.branch_key || `branch_${idx + 1}`,
           sort_order: idx,
@@ -232,6 +235,7 @@ export function App() {
       setTitle("");
       setBranchesDraft([]);
       setAllowManualNumber(false);
+      setRepeatMode("once");
       setPage("tasks");
       await refreshData(false);
       setSuccessMsg("Напоминание запланировано.");
@@ -388,6 +392,7 @@ export function App() {
           remindAtLocal={remindAtLocal}
           deadlineLocal={deadlineLocal}
           allowManualNumber={allowManualNumber}
+          repeatMode={repeatMode}
           branchesDraft={branchesDraft}
           creatingReminder={creatingReminder}
           onSelectContact={handleSelectContact}
@@ -397,6 +402,7 @@ export function App() {
           onChangeRemindAtLocal={setRemindAtLocal}
           onChangeDeadlineLocal={setDeadlineLocal}
           onChangeAllowManualNumber={setAllowManualNumber}
+          onChangeRepeatMode={setRepeatMode}
           onSetBranchesDraft={setBranchesDraft}
           onCreateReminder={(e) => void handleCreateReminder(e)}
         />

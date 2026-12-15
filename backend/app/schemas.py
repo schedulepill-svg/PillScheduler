@@ -75,6 +75,7 @@ class ReminderCreate(BaseModel):
     remind_at: datetime | None = None
     deadline_at: datetime
     allow_manual_number: bool = False
+    repeat_mode: Literal["once", "daily"] = "once"
     branches: list[BranchCreate] = Field(min_length=1)
 
 
@@ -88,6 +89,7 @@ class ReminderOut(BaseModel):
     notified_at: datetime | None = None
     deadline_at: datetime
     allow_manual_number: bool
+    repeat_mode: Literal["once", "daily"] = "once"
     status: Literal["waiting", "answered", "expired"]
     selected_branch_id: str | None
     entered_value: float | None

@@ -49,7 +49,7 @@ export function TaskDetailPage({
           <p className="text-muted small mb-3">
             Возможно, оно уже удалено или недоступно для вашего аккаунта.
           </p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onBackToMenu}>
+          <button type="button" className="btn btn-success btn-sm" onClick={onBackToMenu}>
             К задачам
           </button>
         </div>
@@ -95,21 +95,26 @@ export function TaskDetailPage({
           <button type="button" className="btn btn-outline-secondary btn-sm" onClick={onBackToMenu}>
             ← К задачам
           </button>
-          <span
-            className={`badge ${
-              reminder.status === "waiting"
-                ? "bg-warning text-dark"
+          <div className="d-flex align-items-center gap-2">
+            {reminder.repeat_mode === "daily" && (
+              <span className="badge bg-light text-dark border">Ежедневно</span>
+            )}
+            <span
+              className={`badge ${
+                reminder.status === "waiting"
+                  ? "bg-warning text-dark"
+                  : reminder.status === "answered"
+                  ? "bg-success"
+                  : "bg-danger"
+              }`}
+            >
+              {reminder.status === "waiting"
+                ? "Ожидает отметки"
                 : reminder.status === "answered"
-                ? "bg-success"
-                : "bg-danger"
-            }`}
-          >
-            {reminder.status === "waiting"
-              ? "Ожидает отметки"
-              : reminder.status === "answered"
-              ? "Выполнено"
-              : "Просрочено"}
-          </span>
+                ? "Выполнено"
+                : "Просрочено"}
+            </span>
+          </div>
         </div>
 
         <h4 className="card-title mb-2">{reminder.title}</h4>

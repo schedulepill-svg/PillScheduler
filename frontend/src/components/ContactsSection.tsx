@@ -92,7 +92,7 @@ export function ContactsSection({
           <h5 className="card-title mb-0">Контакты ({contacts.length})</h5>
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-success btn-sm"
             onClick={onCreateInvite}
             disabled={creatingInvite}
           >
@@ -102,24 +102,20 @@ export function ContactsSection({
 
         {inviteInfo && (
           <div className="p-3 bg-light rounded border mb-3">
-            <div className="small text-muted mb-1">Ссылка для приглашения:</div>
-            <input
-              type="text"
-              readOnly
-              className="form-control form-control-sm mb-2"
-              value={inviteInfo.invite_url}
-            />
+            <div className="small text-muted mb-2">
+              Приглашение готово — скопируйте или отправьте в Telegram:
+            </div>
             <div className="d-flex gap-2 flex-wrap">
               <button
                 type="button"
-                className="btn btn-sm btn-secondary"
+                className="btn btn-sm btn-success"
                 onClick={() => void handleCopy()}
               >
                 {copied ? "Скопировано" : "Скопировать"}
               </button>
               <button
                 type="button"
-                className="btn btn-sm btn-outline-primary"
+                className="btn btn-sm btn-success"
                 onClick={handleShare}
               >
                 Отправить в Telegram

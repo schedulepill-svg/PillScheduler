@@ -50,6 +50,9 @@ export function MyTasksTab({
                   <div>
                     <div className="d-flex align-items-center gap-2 flex-wrap">
                       <span className="fw-semibold">{r.title}</span>
+                      {r.repeat_mode === "daily" && (
+                        <span className="badge bg-light text-dark border">Ежедневно</span>
+                      )}
                       {r.notified_at && (
                         <span className="badge bg-info text-dark">Отправлено</span>
                       )}
@@ -60,7 +63,7 @@ export function MyTasksTab({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
+                    className="btn btn-success btn-sm"
                     onClick={() => onOpenTaskPage(r.id)}
                   >
                     Открыть
@@ -93,7 +96,12 @@ export function MyTasksTab({
                 <div key={r.id} className="card shadow-sm border-0">
                   <div className="card-body">
                     <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
-                      <div className="fw-semibold">{r.title}</div>
+                      <div className="d-flex align-items-center gap-2 flex-wrap">
+                        <span className="fw-semibold">{r.title}</span>
+                        {r.repeat_mode === "daily" && (
+                          <span className="badge bg-light text-dark border">Ежедневно</span>
+                        )}
+                      </div>
                       {renderOwnedStatusBadge(r)}
                     </div>
 

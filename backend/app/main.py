@@ -18,13 +18,16 @@ from app.routers.reminders import router as reminders_router
 DEFAULT_WEBAPP_ORIGIN = "https://pillscheduler.onrender.com"
 DEFAULT_PAGES_ORIGIN = "https://schedulepill-svg.github.io"
 DEFAULT_DEV_ORIGIN = "http://localhost:5173"
+DEFAULT_TIMEZONE = "Asia/Almaty"
 
 
 async def _ensure_schema_columns() -> None:
     statements = [
         "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ",
         "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ",
+        "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS repeat_mode VARCHAR(16) NOT NULL DEFAULT 'once'",
         "UPDATE reminders SET remind_at = created_at WHERE remind_at IS NULL",
+        "UPDATE reminders SET repeat_mode = 'once' WHERE repeat_mode IS NULL",
     ]
     async with engine.begin() as conn:
         for stmt in statements:
@@ -33,6 +36,7 @@ async def _ensure_schema_columns() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    os.environ.setdefault("LOCAL_TIMEZONE", DEFAULT_TIMEZONE)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await _ensure_schema_columns()

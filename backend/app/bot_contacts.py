@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from uuid import uuid4
 
 from aiogram import F, Router
 from aiogram.filters import CommandStart
@@ -29,6 +30,23 @@ def _format_user_name(source: Message | CallbackQuery) -> str:
     if user.username:
         return f"@{user.username}"
     return f"TG {user.id}"
+
+
+async def _post_api_with_retry(path: str, payload: dict[str, object]) -> httpx.Response:
+    headers = {"Idempotency-Key": uuid4().hex}
+    url = f"{API_BASE_URL}{path}"
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        for attempt in range(2):
+            try:
+                resp = await client.post(url, json=payload, headers=headers)
+                if resp.status_code in (502, 503, 504) and attempt == 0:
+                    continue
+                return resp
+            except httpx.HTTPError:
+                if attempt == 0:
+                    continue
+                raise
+    raise httpx.HTTPError("Request failed")
 
 
 @router.message(CommandStart(deep_link=False))
@@ -81,15 +99,14 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
     respondent_name = _format_user_name(callback)
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{API_BASE_URL}/api/contacts/invites/accept",
-                json={
-                    "token": token,
-                    "respondent_telegram_id": int(callback.from_user.id),
-                    "respondent_name": respondent_name,
-                },
-            )
+        resp = await _post_api_with_retry(
+            "/api/contacts/invites/accept",
+            {
+                "token": token,
+                "respondent_telegram_id": int(callback.from_user.id),
+                "respondent_name": respondent_name,
+            },
+        )
     except httpx.HTTPError as exc:
         logger.warning("Failed to accept invite via API: %s", type(exc).__name__)
         await callback.answer("Ошибка сети", show_alert=True)
@@ -115,7 +132,10 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
         await callback.answer("Не удалось принять приглашение", show_alert=True)
         if callback.message:
             suffix = f": {detail}" if detail else f" (код {resp.status_code})"
-            await callback.message.answer(f"Приглашение не принято{suffix}.")
+            await callback.message.edit_text(
+                f"Приглашение не принято{suffix}.",
+                reply_markup=None,
+            )
 
 
 @router.callback_query(F.data.startswith("save_c:"))
@@ -143,16 +163,15 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
     display_name = name_match.group(1).strip() if name_match else f"TG {recipient_id}"
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{API_BASE_URL}/api/contacts/invites/save",
-                json={
-                    "owner_telegram_id": owner_id,
-                    "recipient_telegram_id": recipient_id,
-                    "display_name": display_name,
-                },
-            )
-            resp.raise_for_status()
+        resp = await _post_api_with_retry(
+            "/api/contacts/invites/save",
+            {
+                "owner_telegram_id": owner_id,
+                "recipient_telegram_id": recipient_id,
+                "display_name": display_name,
+            },
+        )
+        resp.raise_for_status()
     except httpx.HTTPError as exc:
         logger.warning("Failed to save contact via API: %s", type(exc).__name__)
         await callback.answer("Ошибка сохранения", show_alert=True)

@@ -3,6 +3,7 @@ export const API_URL: string =
   "https://pillscheduler.onrender.com";
 
 export type ReminderStatus = "waiting" | "answered" | "expired" | (string & {});
+export type RepeatMode = "once" | "daily";
 
 export interface Contact {
   id: string;
@@ -34,6 +35,7 @@ export interface Reminder {
   notified_at?: string | null;
   deadline_at: string;
   allow_manual_number: boolean;
+  repeat_mode?: RepeatMode;
   status: ReminderStatus;
   selected_branch_id: string | null;
   entered_value: number | null;
@@ -70,6 +72,7 @@ export interface CreateReminderPayload {
   remind_at?: string;
   deadline_at: string;
   allow_manual_number: boolean;
+  repeat_mode?: RepeatMode;
   branches: BranchCreatePayload[];
 }
 

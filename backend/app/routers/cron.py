@@ -1,5 +1,7 @@
+from datetime import datetime, timezone
 import hmac
 import os
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 import httpx
@@ -16,11 +18,26 @@ from app.services.telegram import format_owner_report, send_telegram_message
 router = APIRouter(prefix="/api/cron", tags=["cron"])
 
 DEFAULT_WEBAPP_URL = "https://pillscheduler.onrender.com"
+DEFAULT_TIMEZONE = "Asia/Almaty"
 
 
 def _resolve_webapp_url() -> str:
     raw = (os.getenv("WEBAPP_URL") or DEFAULT_WEBAPP_URL).strip()
     return raw.rstrip("/")
+
+
+def _resolve_local_timezone() -> ZoneInfo:
+    raw_tz = (os.getenv("LOCAL_TIMEZONE") or os.getenv("APP_TIMEZONE") or DEFAULT_TIMEZONE).strip()
+    try:
+        return ZoneInfo(raw_tz)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo(DEFAULT_TIMEZONE)
+
+
+def _format_local_datetime(dt: datetime) -> str:
+    aware_utc = normalize_dt(dt).astimezone(timezone.utc)
+    local_dt = aware_utc.astimezone(_resolve_local_timezone())
+    return local_dt.strftime("%d.%m.%Y %H:%M")
 
 
 def _is_no_permission_error(err_desc: str | None) -> bool:
@@ -50,7 +67,7 @@ async def _send_due_prompt(reminder: ReminderModel) -> tuple[bool, str | None]:
             [{"text": "Отметить действие", "web_app": {"url": target_url}}]
         ]
     }
-    deadline_str = normalize_dt(reminder.deadline_at).strftime("%d.%m.%Y %H:%M UTC")
+    deadline_str = _format_local_datetime(reminder.deadline_at)
     text = (
         f"Напоминание: {reminder.title}\n"
         f"Отметьте выполнение до {deadline_str}"
@@ -93,7 +110,7 @@ async def _notify_owner_delivery_failed(reminder: ReminderModel, err_desc: str |
 
 
 async def _notify_owner_expired(reminder: ReminderModel) -> None:
-    deadline_str = normalize_dt(reminder.deadline_at).strftime("%d.%m.%Y %H:%M UTC")
+    deadline_str = _format_local_datetime(reminder.deadline_at)
     msg = (
         f"⏰ Дедлайн прошёл — задание не выполнено: «{reminder.title}»\n"
         f"Получатель: {reminder.recipient_name} ({reminder.recipient_telegram_id})\n"

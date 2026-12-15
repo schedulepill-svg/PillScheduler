@@ -62,6 +62,7 @@ class ReminderModel(Base):
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     allow_manual_number: Mapped[bool] = mapped_column(default=False, nullable=False)
+    repeat_mode: Mapped[str] = mapped_column(String(16), default="once", nullable=False)
     status: Mapped[str] = mapped_column(String, default="waiting", nullable=False)
     selected_branch_id: Mapped[str | None] = mapped_column(String, nullable=True)
     entered_value: Mapped[float | None] = mapped_column(Float, nullable=True)

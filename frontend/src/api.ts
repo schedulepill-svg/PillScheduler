@@ -57,6 +57,7 @@ export async function apiRequest<T>(
     idempotent = false,
     retries,
     headers: rawHeaders,
+    signal: externalSignal,
     ...rest
   } = options;
 
@@ -81,7 +82,21 @@ export async function apiRequest<T>(
 
   for (let attempt = 0; attempt <= canRetry; attempt++) {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
     try {
       const res = await fetch(url, {
@@ -95,7 +110,6 @@ export async function apiRequest<T>(
         const isTransientGateway =
           res.status === 502 || res.status === 503 || res.status === 504;
         if (isTransientGateway && attempt < canRetry) {
-          window.clearTimeout(timer);
           await sleep(400 * (attempt + 1));
           continue;
         }
@@ -124,9 +138,7 @@ export async function apiRequest<T>(
       }
       return JSON.parse(text) as T;
     } catch (err) {
-      window.clearTimeout(timer);
-
-      if (controller.signal.aborted) {
+      if (timedOut) {
         if (attempt < canRetry) {
           await sleep(400 * (attempt + 1));
           continue;
@@ -143,6 +155,11 @@ export async function apiRequest<T>(
       }
 
       throw err instanceof Error ? err : new Error("Неизвестная ошибка запроса");
+    } finally {
+      window.clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
     }
   }
 

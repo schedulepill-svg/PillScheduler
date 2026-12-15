@@ -1,5 +1,7 @@
 import type { BranchDraft } from "./types";
 
+const ALMATY_TIMEZONE = "Asia/Almaty";
+
 export function toDatetimeLocalValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
@@ -7,11 +9,12 @@ export function toDatetimeLocalValue(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-export function formatDateTime(iso: string | null): string {
+export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
   return dt.toLocaleString("ru-RU", {
+    timeZone: ALMATY_TIMEZONE,
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",

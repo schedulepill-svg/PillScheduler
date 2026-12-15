@@ -1,6 +1,8 @@
+from datetime import datetime, timezone
 import os
 from typing import Any
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 import httpx
@@ -17,6 +19,21 @@ from app.services.telegram import send_telegram_message
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
 DEFAULT_WEBAPP_URL = "https://pillscheduler.onrender.com"
+DEFAULT_TIMEZONE = "Asia/Almaty"
+
+
+def _resolve_local_timezone() -> ZoneInfo:
+    raw_tz = (os.getenv("LOCAL_TIMEZONE") or os.getenv("APP_TIMEZONE") or DEFAULT_TIMEZONE).strip()
+    try:
+        return ZoneInfo(raw_tz)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo(DEFAULT_TIMEZONE)
+
+
+def _format_local_datetime(dt: datetime) -> str:
+    aware_utc = normalize_dt(dt).astimezone(timezone.utc)
+    local_dt = aware_utc.astimezone(_resolve_local_timezone())
+    return local_dt.strftime("%d.%m.%Y %H:%M")
 
 
 async def _mark_expired_if_needed(db: AsyncSession, reminders: list[ReminderModel]) -> None:
@@ -64,7 +81,7 @@ async def _send_reminder_prompt_with_reason(
             [{"text": "Отметить действие", "web_app": {"url": target_url}}]
         ]
     }
-    deadline_str = normalize_dt(reminder.deadline_at).strftime("%d.%m.%Y %H:%M UTC")
+    deadline_str = _format_local_datetime(reminder.deadline_at)
     text = (
         f"Напоминание: {reminder.title}\n"
         f"Отметьте выполнение до {deadline_str}"
@@ -223,6 +240,9 @@ async def create_reminder(
             status_code=400, detail="deadline_at must be later than remind_at"
         )
 
+    raw_repeat = getattr(payload, "repeat_mode", "once")
+    repeat_mode = raw_repeat if raw_repeat in ("once", "daily") else "once"
+
     reminder_id = uuid4()
     reminder = ReminderModel(
         id=reminder_id,
@@ -241,6 +261,8 @@ async def create_reminder(
         report_sent=False,
         created_at=now,
     )
+    if hasattr(reminder, "repeat_mode"):
+        setattr(reminder, "repeat_mode", repeat_mode)
     db.add(reminder)
 
     for idx, b in enumerate(payload.branches):

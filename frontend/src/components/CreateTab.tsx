@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { BranchDraft, Contact, InviteLinkInfo } from "../types";
+import type { BranchDraft, Contact, InviteLinkInfo, RepeatMode } from "../types";
 
 type ScenarioMode = "simple" | "binary";
 type CompareOp = "gt" | "gte" | "lt" | "lte";
@@ -17,6 +17,7 @@ interface CreateTabProps {
   remindAtLocal: string;
   deadlineLocal: string;
   allowManualNumber: boolean;
+  repeatMode?: RepeatMode;
   branchesDraft: BranchDraft[];
   creatingReminder: boolean;
 
@@ -27,6 +28,7 @@ interface CreateTabProps {
   onChangeRemindAtLocal: (value: string) => void;
   onChangeDeadlineLocal: (value: string) => void;
   onChangeAllowManualNumber: (checked: boolean) => void;
+  onChangeRepeatMode?: (mode: RepeatMode) => void;
   onSetBranchesDraft: (branches: BranchDraft[]) => void;
   onCreateReminder: (e: React.FormEvent) => void;
 }
@@ -72,20 +74,20 @@ function buildBinaryBranches(
   if (valid) {
     if (op === "gt") {
       opSymbol = ">";
-      trueMin = String(num + 0.0001);
+      trueMin = String(num);
       falseMax = String(num);
     } else if (op === "gte") {
       opSymbol = ">=";
       trueMin = String(num);
-      falseMax = String(num - 0.0001);
+      falseMax = String(num);
     } else if (op === "lt") {
       opSymbol = "<";
-      trueMax = String(num - 0.0001);
+      trueMax = String(num);
       falseMin = String(num);
     } else {
       opSymbol = "<=";
       trueMax = String(num);
-      falseMin = String(num + 0.0001);
+      falseMin = String(num);
     }
   }
 
@@ -117,6 +119,7 @@ export function CreateTab({
   title,
   remindAtLocal,
   deadlineLocal,
+  repeatMode,
   branchesDraft,
   creatingReminder,
   onSelectContact,
@@ -126,14 +129,23 @@ export function CreateTab({
   onChangeRemindAtLocal,
   onChangeDeadlineLocal,
   onChangeAllowManualNumber,
+  onChangeRepeatMode,
   onSetBranchesDraft,
   onCreateReminder,
 }: CreateTabProps) {
   const [mode, setMode] = useState<ScenarioMode>("simple");
+  const [internalRepeat, setInternalRepeat] = useState<RepeatMode>("once");
   const [op, setOp] = useState<CompareOp>("gt");
   const [threshold, setThreshold] = useState("90");
   const [trueAction, setTrueAction] = useState("Выпей таблетку Х");
   const [falseAction, setFalseAction] = useState("Выпей таблетку У");
+
+  const activeRepeat: RepeatMode = repeatMode ?? internalRepeat;
+
+  const handleRepeatChange = (next: RepeatMode) => {
+    setInternalRepeat(next);
+    onChangeRepeatMode?.(next);
+  };
 
   const syncMode = (
     nextMode: ScenarioMode,
@@ -241,6 +253,31 @@ export function CreateTab({
           </div>
         </div>
 
+        {/* Переключатель периодичности */}
+        <div className="mb-3">
+          <label className="form-label small text-muted d-block">Повторение</label>
+          <div className="btn-group w-100" role="group">
+            <button
+              type="button"
+              className={`btn btn-sm ${
+                activeRepeat === "once" ? "btn-primary" : "btn-outline-primary"
+              }`}
+              onClick={() => handleRepeatChange("once")}
+            >
+              Один раз
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${
+                activeRepeat === "daily" ? "btn-primary" : "btn-outline-primary"
+              }`}
+              onClick={() => handleRepeatChange("daily")}
+            >
+              Каждый день
+            </button>
+          </div>
+        </div>
+
         {/* Переключатель типа сценария */}
         <div className="mb-3">
           <label className="form-label small text-muted d-block">Тип задачи</label>
@@ -332,7 +369,7 @@ export function CreateTab({
           </div>
         )}
 
-        <button type="submit" className="btn btn-primary w-100" disabled={creatingReminder}>
+        <button type="submit" className="btn btn-success w-100" disabled={creatingReminder}>
           {creatingReminder ? "Создание..." : "Создать напоминание"}
         </button>
       </div>

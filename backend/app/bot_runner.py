@@ -9,6 +9,8 @@ from app.bot_contacts import router as contacts_router
 
 
 async def main() -> None:
+    os.environ.setdefault("LOCAL_TIMEZONE", "Asia/Almaty")
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
