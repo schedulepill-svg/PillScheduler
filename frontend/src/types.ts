@@ -1,5 +1,6 @@
 export const API_URL: string =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || "";
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+  "https://pillscheduler.onrender.com";
 
 export interface Contact {
   id: string;
