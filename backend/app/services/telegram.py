@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from app.models import ReminderModel
+from app.models import ReminderBranchModel, ReminderModel
 from app.security import normalize_dt
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,23 @@ def _format_local_datetime(dt: datetime) -> str:
     aware_utc = normalize_dt(dt).astimezone(timezone.utc)
     local_dt = aware_utc.astimezone(_resolve_local_timezone())
     return local_dt.strftime("%d.%m.%Y %H:%M")
+
+
+def _resolve_branch(r: ReminderModel) -> ReminderBranchModel | None:
+    if r.selected_branch_id is not None:
+        by_id = next((b for b in r.branches if str(b.id) == str(r.selected_branch_id)), None)
+        if by_id is not None:
+            return by_id
+
+    if r.entered_value is not None:
+        val = float(r.entered_value)
+        for b in sorted(r.branches, key=lambda item: item.sort_order):
+            min_ok = b.min_value is None or val >= float(b.min_value)
+            max_ok = b.max_value is None or val <= float(b.max_value)
+            if min_ok and max_ok and (b.min_value is not None or b.max_value is not None):
+                return b
+
+    return None
 
 
 async def send_telegram_message_with_reason(
@@ -93,10 +110,7 @@ def format_owner_report(
     r: ReminderModel,
     complaints: str | None = None,
 ) -> str:
-    chosen = next(
-        (b for b in r.branches if str(b.id) == r.selected_branch_id),
-        None,
-    )
+    chosen = _resolve_branch(r)
     status_text = STATUS_LABELS.get(r.status, r.status)
     lines = [
         f"PillScheduler — отчёт по напоминанию: {r.title}",

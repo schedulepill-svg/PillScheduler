@@ -1,8 +1,11 @@
-﻿from collections.abc import AsyncGenerator
+﻿import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+import logging
 import os
 from pathlib import Path
 
+from aiogram import Bot, Dispatcher
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -10,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import models as _models  # noqa: F401
+from app.bot_contacts import router as contacts_bot_router
 from app.db import Base, engine
 from app.routers.contacts import router as contacts_router
 from app.routers.cron import router as cron_router
@@ -19,6 +23,8 @@ DEFAULT_WEBAPP_ORIGIN = "https://pillscheduler.onrender.com"
 DEFAULT_PAGES_ORIGIN = "https://schedulepill-svg.github.io"
 DEFAULT_DEV_ORIGIN = "http://localhost:5173"
 DEFAULT_TIMEZONE = "Asia/Almaty"
+
+logger = logging.getLogger(__name__)
 
 
 async def _ensure_schema_columns() -> None:
@@ -34,14 +40,47 @@ async def _ensure_schema_columns() -> None:
             await conn.execute(text(stmt))
 
 
+async def _run_bot_polling(bot_token: str) -> None:
+    bot = Bot(token=bot_token)
+    dp = Dispatcher()
+    dp.include_router(contacts_bot_router)
+    try:
+        await bot.delete_webhook(drop_pending_updates=False)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Bot polling stopped with error")
+    finally:
+        await bot.session.close()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     os.environ.setdefault("LOCAL_TIMEZONE", DEFAULT_TIMEZONE)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await _ensure_schema_columns()
-    yield
-    await engine.dispose()
+
+    bot_task: asyncio.Task[None] | None = None
+    run_bot_flag = os.getenv("RUN_BOT_IN_API", "true").strip().lower() in ("1", "true", "yes", "on")
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    if run_bot_flag and bot_token:
+        bot_task = asyncio.create_task(_run_bot_polling(bot_token), name="pillscheduler-bot-polling")
+        logger.info("Started embedded bot polling task")
+    elif run_bot_flag and not bot_token:
+        logger.warning("BOT_TOKEN is not set; bot polling is not started")
+
+    try:
+        yield
+    finally:
+        if bot_task is not None:
+            bot_task.cancel()
+            try:
+                await bot_task
+            except asyncio.CancelledError:
+                pass
+        await engine.dispose()
 
 
 def _get_allowed_origins() -> list[str]:

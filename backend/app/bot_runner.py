@@ -5,7 +5,7 @@ import logging
 import os
 
 from aiogram import Bot, Dispatcher
-from app.bot_contacts import router as contacts_router
+from app.bot_contacts import API_BASE_URL, router as contacts_router
 
 
 async def main() -> None:
@@ -15,6 +15,7 @@ async def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logger = logging.getLogger("pillscheduler.bot")
 
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if not bot_token:
@@ -24,9 +25,8 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(contacts_router)
 
+    logger.info("Starting PillScheduler bot polling against API_BASE_URL=%s", API_BASE_URL)
     try:
-        # Сбрасывает активный webhook, если бот до этого работал через webhook,
-        # без дропа накопленных апдейтов.
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:

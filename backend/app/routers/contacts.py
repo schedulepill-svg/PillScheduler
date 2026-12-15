@@ -143,7 +143,12 @@ async def accept_contact_invite(
     if clean_token.startswith("invite_"):
         clean_token = clean_token[len("invite_") :]
 
-    invite = await db.get(ContactInviteModel, clean_token)
+    stmt = (
+        select(ContactInviteModel)
+        .where(ContactInviteModel.token == clean_token)
+        .with_for_update()
+    )
+    invite = (await db.execute(stmt)).scalar_one_or_none()
     if not invite:
         raise HTTPException(status_code=404, detail="Invite not found")
 

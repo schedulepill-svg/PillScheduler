@@ -84,6 +84,7 @@ async def start_with_invite(message: Message) -> None:
         await message.answer("Некорректный формат токена приглашения.")
         return
 
+    logger.info("Invite deep-link received from user_id=%s", message.from_user.id)
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="Подтвердить контакт", callback_data=callback_data)]
@@ -127,6 +128,7 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
         return
 
     if resp.status_code in (200, 201):
+        logger.info("Invite accepted by respondent_id=%s", callback.from_user.id)
         await callback.answer("Данные отправлены")
         if callback.message:
             await callback.message.edit_text(
@@ -135,6 +137,7 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
             )
     else:
         detail = _extract_error_detail(resp)
+        logger.warning("Accept invite failed: status=%s detail=%s", resp.status_code, detail)
         await callback.answer("Не удалось принять приглашение", show_alert=True)
         if callback.message:
             await callback.message.edit_text(
@@ -190,6 +193,7 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
         await callback.answer(f"Ошибка: {detail}", show_alert=True)
         return
 
+    logger.info("Contact saved: owner_id=%s recipient_id=%s", owner_id, recipient_id)
     await callback.answer("Сохранено в контакты")
     await callback.message.edit_text(
         f"{callback.message.text}\n\n✅ Сохранено в ваши контакты.",
