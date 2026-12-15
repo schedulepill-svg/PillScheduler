@@ -86,7 +86,7 @@ export function ContactsSection({
   };
 
   return (
-    <div className="card shadow-sm border-0">
+    <div className="card shadow-sm">
       <div className="card-body">
         <div className="d-flex justify-content-between align-items-center mb-3">
           <h5 className="card-title mb-0">Контакты ({contacts.length})</h5>
@@ -101,8 +101,8 @@ export function ContactsSection({
         </div>
 
         {inviteInfo && (
-          <div className="p-3 bg-light rounded border mb-3">
-            <div className="small text-muted mb-2">
+          <div className="p-3 rounded border mb-3">
+            <div className="small text-body-secondary mb-2">
               Приглашение готово — скопируйте или отправьте в Telegram:
             </div>
             <div className="d-flex gap-2 flex-wrap">
@@ -125,7 +125,7 @@ export function ContactsSection({
         )}
 
         {contacts.length === 0 ? (
-          <p className="text-muted small mb-0">
+          <p className="text-body-secondary small mb-0">
             Список контактов пуст. Нажмите «Пригласить», чтобы добавить человека.
           </p>
         ) : (
@@ -143,13 +143,11 @@ export function ContactsSection({
                 >
                   <div>
                     <div className="fw-medium">{c.display_name}</div>
-                    <small className={active ? "text-white-50" : "text-muted"}>
+                    <small className={active ? "text-white-50" : "text-body-secondary"}>
                       Telegram ID: {c.recipient_telegram_id}
                     </small>
                   </div>
-                  <span className={`badge ${active ? "bg-light text-primary" : "bg-secondary"}`}>
-                    Создать
-                  </span>
+                  <span className="badge text-bg-success">Создать</span>
                 </button>
               );
             })}

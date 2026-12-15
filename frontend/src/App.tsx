@@ -14,6 +14,53 @@ import type {
 } from "./types";
 
 type MenuPage = "create" | "tasks" | "contacts";
+type BsTheme = "light" | "dark";
+
+interface TelegramWebAppBridge {
+  ready: () => void;
+  expand: () => void;
+  initData?: string;
+  initDataUnsafe?: {
+    start_param?: string;
+    user?: {
+      id?: number;
+      first_name?: string;
+      last_name?: string;
+      username?: string;
+    };
+  };
+  colorScheme?: "light" | "dark" | string;
+  themeParams?: {
+    bg_color?: string;
+    secondary_bg_color?: string;
+  };
+  openTelegramLink?: (url: string) => void;
+  onEvent?: (eventType: string, eventHandler: () => void) => void;
+  offEvent?: (eventType: string, eventHandler: () => void) => void;
+}
+
+function getTelegramWebApp(): TelegramWebAppBridge | undefined {
+  return window.Telegram?.WebApp as TelegramWebAppBridge | undefined;
+}
+
+function isHexColorDark(hex?: string): boolean | null {
+  if (!hex) return null;
+  const clean = hex.trim().replace(/^#/, "");
+  if (clean.length !== 6 && clean.length !== 3) return null;
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if ([r, g, b].some((v) => Number.isNaN(v))) return null;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance < 128;
+}
 
 function toLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -28,7 +75,7 @@ function extractReminderIdFromUrl(searchParams: URLSearchParams): string | null 
 
   const startParam =
     searchParams.get("tgWebAppStartParam") ||
-    window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
+    getTelegramWebApp()?.initDataUnsafe?.start_param ||
     "";
   if (startParam.startsWith("rem_")) {
     return startParam.slice(4);
@@ -36,10 +83,26 @@ function extractReminderIdFromUrl(searchParams: URLSearchParams): string | null 
   return null;
 }
 
+function detectTheme(): BsTheme {
+  const tg = getTelegramWebApp();
+  if (tg?.colorScheme === "dark" || tg?.colorScheme === "light") {
+    return tg.colorScheme;
+  }
+  const darkFromBg = isHexColorDark(tg?.themeParams?.bg_color);
+  if (darkFromBg !== null) {
+    return darkFromBg ? "dark" : "light";
+  }
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
 export function App() {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialTaskId = useMemo(() => extractReminderIdFromUrl(searchParams), [searchParams]);
 
+  const [theme, setTheme] = useState<BsTheme>(() => detectTheme());
   const [page, setPage] = useState<MenuPage>("tasks");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(initialTaskId);
   const [userId, setUserId] = useState<number | null>(null);
@@ -73,13 +136,33 @@ export function App() {
   // Отправка выполнения на странице задания
   const [submittingTask, setSubmittingTask] = useState(false);
 
+  useEffect(() => {
+    document.documentElement.setAttribute("data-bs-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const applyScheme = () => setTheme(detectTheme());
+    applyScheme();
+
+    const tg = getTelegramWebApp();
+    tg?.onEvent?.("themeChanged", applyScheme);
+
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    mq?.addEventListener?.("change", applyScheme);
+
+    return () => {
+      tg?.offEvent?.("themeChanged", applyScheme);
+      mq?.removeEventListener?.("change", applyScheme);
+    };
+  }, []);
+
   const clearNotices = useCallback(() => {
     setErrorMsg(null);
     setSuccessMsg(null);
   }, []);
 
   useEffect(() => {
-    const tg = window.Telegram?.WebApp;
+    const tg = getTelegramWebApp();
     if (tg) {
       tg.ready();
       tg.expand();
@@ -317,33 +400,32 @@ export function App() {
 
   return (
     <div className="container py-3" style={{ maxWidth: 680 }}>
-      {/* Меню с отдельными кнопками перехода по страницам */}
-      <div
-        role="navigation"
-        aria-label="Меню"
-        className="d-flex flex-wrap gap-2 bg-white p-2 rounded shadow-sm mb-3"
-      >
-        <button
-          type="button"
-          className={`btn ${isCreateActive ? "btn-primary" : "btn-outline-primary"}`}
-          onClick={() => openPage("create")}
-        >
-          Создать
-        </button>
-        <button
-          type="button"
-          className={`btn ${isTasksActive ? "btn-primary" : "btn-outline-primary"}`}
-          onClick={() => openPage("tasks")}
-        >
-          Задачи
-        </button>
-        <button
-          type="button"
-          className={`btn ${isContactsActive ? "btn-primary" : "btn-outline-primary"}`}
-          onClick={() => openPage("contacts")}
-        >
-          Контакты
-        </button>
+      <div className="card shadow-sm mb-3">
+        <div className="card-body p-2">
+          <div role="navigation" aria-label="Меню" className="d-flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={`btn flex-fill ${isCreateActive ? "btn-success" : "btn-outline-success"}`}
+              onClick={() => openPage("create")}
+            >
+              Создать
+            </button>
+            <button
+              type="button"
+              className={`btn flex-fill ${isTasksActive ? "btn-success" : "btn-outline-success"}`}
+              onClick={() => openPage("tasks")}
+            >
+              Задачи
+            </button>
+            <button
+              type="button"
+              className={`btn flex-fill ${isContactsActive ? "btn-success" : "btn-outline-success"}`}
+              onClick={() => openPage("contacts")}
+            >
+              Контакты
+            </button>
+          </div>
+        </div>
       </div>
 
       {errorMsg && (

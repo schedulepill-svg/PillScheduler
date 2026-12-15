@@ -35,18 +35,18 @@ export function TaskDetailPage({
 
   if (loading && !reminder) {
     return (
-      <div className="card shadow-sm border-0">
-        <div className="card-body py-4 text-center text-muted">Загрузка задания...</div>
+      <div className="card shadow-sm">
+        <div className="card-body py-4 text-center text-body-secondary">Загрузка задания...</div>
       </div>
     );
   }
 
   if (!reminder) {
     return (
-      <div className="card shadow-sm border-0">
+      <div className="card shadow-sm">
         <div className="card-body">
           <h5 className="card-title">Задание не найдено</h5>
-          <p className="text-muted small mb-3">
+          <p className="text-body-secondary small mb-3">
             Возможно, оно уже удалено или недоступно для вашего аккаунта.
           </p>
           <button type="button" className="btn btn-success btn-sm" onClick={onBackToMenu}>
@@ -89,23 +89,23 @@ export function TaskDetailPage({
   };
 
   return (
-    <div className="card shadow-sm border-0">
+    <div className="card shadow-sm">
       <div className="card-body">
         <div className="d-flex justify-content-between align-items-center mb-3">
-          <button type="button" className="btn btn-outline-secondary btn-sm" onClick={onBackToMenu}>
+          <button type="button" className="btn btn-outline-success btn-sm" onClick={onBackToMenu}>
             ← К задачам
           </button>
           <div className="d-flex align-items-center gap-2">
             {reminder.repeat_mode === "daily" && (
-              <span className="badge bg-light text-dark border">Ежедневно</span>
+              <span className="badge text-bg-secondary">Ежедневно</span>
             )}
             <span
               className={`badge ${
                 reminder.status === "waiting"
-                  ? "bg-warning text-dark"
+                  ? "text-bg-warning"
                   : reminder.status === "answered"
-                  ? "bg-success"
-                  : "bg-danger"
+                  ? "text-bg-success"
+                  : "text-bg-danger"
               }`}
             >
               {reminder.status === "waiting"
@@ -118,7 +118,7 @@ export function TaskDetailPage({
         </div>
 
         <h4 className="card-title mb-2">{reminder.title}</h4>
-        <div className="small text-muted mb-3">
+        <div className="small text-body-secondary mb-3">
           Дедлайн: {formatDateTime(reminder.deadline_at)}
         </div>
 
@@ -129,7 +129,7 @@ export function TaskDetailPage({
         )}
 
         {isDone ? (
-          <div className="p-3 bg-light rounded border">
+          <div className="p-3 rounded border">
             <div className="fw-medium mb-1">
               {reminder.status === "answered" ? "Задание отмечено" : "Время задания истекло"}
             </div>
@@ -140,7 +140,7 @@ export function TaskDetailPage({
               <div className="small">Результат: {chosenBranch.user_reply || chosenBranch.label}</div>
             )}
             {reminder.answered_at && (
-              <div className="small text-muted mt-1">
+              <div className="small text-body-secondary mt-1">
                 Отмечено: {formatDateTime(reminder.answered_at)}
               </div>
             )}
@@ -148,7 +148,7 @@ export function TaskDetailPage({
         ) : isConditional ? (
           <form onSubmit={(e) => void handleConditionalSubmit(e)}>
             <div className="mb-3">
-              <label className="form-label small text-muted">Введите показатель</label>
+              <label className="form-label small text-body-secondary">Введите показатель</label>
               <input
                 type="number"
                 step="any"
@@ -161,13 +161,13 @@ export function TaskDetailPage({
             </div>
 
             {parsedVal !== null && matchedBranch && (
-              <div className="alert alert-info py-2 px-3 small mb-3">
+              <div className="alert alert-success py-2 px-3 small mb-3">
                 По условию: <strong>{matchedBranch.user_reply}</strong>
               </div>
             )}
 
             <div className="mb-3">
-              <label className="form-label small text-muted">Жалобы / самочувствие</label>
+              <label className="form-label small text-body-secondary">Жалобы / самочувствие</label>
               <input
                 type="text"
                 className="form-control"
@@ -185,7 +185,7 @@ export function TaskDetailPage({
         ) : (
           <div>
             <div className="mb-3">
-              <label className="form-label small text-muted">Жалобы / самочувствие</label>
+              <label className="form-label small text-body-secondary">Жалобы / самочувствие</label>
               <input
                 type="text"
                 className="form-control"
@@ -201,7 +201,7 @@ export function TaskDetailPage({
                 <button
                   key={branch.id}
                   type="button"
-                  className={`btn ${idx === 0 ? "btn-success" : "btn-outline-secondary"}`}
+                  className={`btn ${idx === 0 ? "btn-success" : "btn-outline-success"}`}
                   disabled={submitting}
                   onClick={() =>
                     void onSubmitSimple(reminder, branch.id, complaints.trim() || null)

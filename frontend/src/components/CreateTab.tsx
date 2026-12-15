@@ -172,13 +172,13 @@ export function CreateTab({
   }, []);
 
   return (
-    <form onSubmit={onCreateReminder} className="card shadow-sm border-0">
+    <form onSubmit={onCreateReminder} className="card shadow-sm">
       <div className="card-body">
         <h5 className="card-title mb-3">Новое напоминание</h5>
 
         {contacts.length > 0 && (
           <div className="mb-3">
-            <label className="form-label small text-muted">Получатель из контактов</label>
+            <label className="form-label small text-body-secondary">Получатель из контактов</label>
             <select
               className="form-select"
               value={selectedContactId}
@@ -196,7 +196,7 @@ export function CreateTab({
 
         <div className="row g-2 mb-3">
           <div className="col-12 col-sm-6">
-            <label className="form-label small text-muted">Имя получателя</label>
+            <label className="form-label small text-body-secondary">Имя получателя</label>
             <input
               type="text"
               className="form-control"
@@ -206,7 +206,7 @@ export function CreateTab({
             />
           </div>
           <div className="col-12 col-sm-6">
-            <label className="form-label small text-muted">Telegram ID</label>
+            <label className="form-label small text-body-secondary">Telegram ID</label>
             <input
               type="number"
               className="form-control"
@@ -218,7 +218,7 @@ export function CreateTab({
         </div>
 
         <div className="mb-3">
-          <label className="form-label small text-muted">Задача / препарат</label>
+          <label className="form-label small text-body-secondary">Задача / препарат</label>
           <input
             type="text"
             className="form-control"
@@ -234,7 +234,7 @@ export function CreateTab({
 
         <div className="row g-2 mb-3">
           <div className="col-12 col-sm-6">
-            <label className="form-label small text-muted">Когда отправить (время)</label>
+            <label className="form-label small text-body-secondary">Когда отправить (время)</label>
             <input
               type="datetime-local"
               className="form-control"
@@ -243,7 +243,7 @@ export function CreateTab({
             />
           </div>
           <div className="col-12 col-sm-6">
-            <label className="form-label small text-muted">Дедлайн ответа</label>
+            <label className="form-label small text-body-secondary">Дедлайн ответа</label>
             <input
               type="datetime-local"
               className="form-control"
@@ -253,14 +253,13 @@ export function CreateTab({
           </div>
         </div>
 
-        {/* Переключатель периодичности */}
         <div className="mb-3">
-          <label className="form-label small text-muted d-block">Повторение</label>
+          <label className="form-label small text-body-secondary d-block">Повторение</label>
           <div className="btn-group w-100" role="group">
             <button
               type="button"
               className={`btn btn-sm ${
-                activeRepeat === "once" ? "btn-primary" : "btn-outline-primary"
+                activeRepeat === "once" ? "btn-success" : "btn-outline-success"
               }`}
               onClick={() => handleRepeatChange("once")}
             >
@@ -269,7 +268,7 @@ export function CreateTab({
             <button
               type="button"
               className={`btn btn-sm ${
-                activeRepeat === "daily" ? "btn-primary" : "btn-outline-primary"
+                activeRepeat === "daily" ? "btn-success" : "btn-outline-success"
               }`}
               onClick={() => handleRepeatChange("daily")}
             >
@@ -278,14 +277,13 @@ export function CreateTab({
           </div>
         </div>
 
-        {/* Переключатель типа сценария */}
         <div className="mb-3">
-          <label className="form-label small text-muted d-block">Тип задачи</label>
+          <label className="form-label small text-body-secondary d-block">Тип задачи</label>
           <div className="btn-group w-100" role="group">
             <button
               type="button"
               className={`btn btn-sm ${
-                mode === "simple" ? "btn-primary" : "btn-outline-primary"
+                mode === "simple" ? "btn-success" : "btn-outline-success"
               }`}
               onClick={() => syncMode("simple")}
             >
@@ -294,7 +292,7 @@ export function CreateTab({
             <button
               type="button"
               className={`btn btn-sm ${
-                mode === "binary" ? "btn-primary" : "btn-outline-primary"
+                mode === "binary" ? "btn-success" : "btn-outline-success"
               }`}
               onClick={() => syncMode("binary")}
             >
@@ -304,10 +302,10 @@ export function CreateTab({
         </div>
 
         {mode === "binary" && (
-          <div className="p-3 bg-light rounded border mb-3">
+          <div className="p-3 rounded border mb-3">
             <div className="row g-2 align-items-end mb-2">
               <div className="col-5 col-sm-4">
-                <label className="form-label small text-muted">Если значение</label>
+                <label className="form-label small text-body-secondary">Если значение</label>
                 <select
                   className="form-select form-select-sm"
                   value={op}
@@ -324,7 +322,7 @@ export function CreateTab({
                 </select>
               </div>
               <div className="col-7 col-sm-4">
-                <label className="form-label small text-muted">Порог (число)</label>
+                <label className="form-label small text-body-secondary">Порог (число)</label>
                 <input
                   type="number"
                   step="any"
@@ -340,7 +338,9 @@ export function CreateTab({
             </div>
 
             <div className="mb-2">
-              <label className="form-label small text-muted">Тогда (если условие выполнено)</label>
+              <label className="form-label small text-body-secondary">
+                Тогда (если условие выполнено)
+              </label>
               <input
                 type="text"
                 className="form-control form-control-sm"
@@ -354,7 +354,9 @@ export function CreateTab({
             </div>
 
             <div>
-              <label className="form-label small text-muted">Иначе (если не выполнено)</label>
+              <label className="form-label small text-body-secondary">
+                Иначе (если не выполнено)
+              </label>
               <input
                 type="text"
                 className="form-control form-control-sm"
