@@ -16,8 +16,8 @@ from app.routers.cron import router as cron_router
 from app.routers.reminders import router as reminders_router
 
 DEFAULT_WEBAPP_ORIGIN = "https://pillscheduler.onrender.com"
+DEFAULT_PAGES_ORIGIN = "https://schedulepill-svg.github.io"
 DEFAULT_DEV_ORIGIN = "http://localhost:5173"
-RENDER_ORIGIN_REGEX = r"^https://([a-zA-Z0-9-]+\.)?onrender\.com$"
 
 
 async def _ensure_schema_columns() -> None:
@@ -50,7 +50,7 @@ def _get_allowed_origins() -> list[str]:
             if cleaned and cleaned not in origins:
                 origins.append(cleaned)
 
-    for fallback in (DEFAULT_WEBAPP_ORIGIN, DEFAULT_DEV_ORIGIN):
+    for fallback in (DEFAULT_WEBAPP_ORIGIN, DEFAULT_PAGES_ORIGIN, DEFAULT_DEV_ORIGIN):
         if fallback not in origins:
             origins.append(fallback)
 

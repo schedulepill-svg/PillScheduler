@@ -71,13 +71,18 @@ export function App() {
   // Отправка выполнения на странице задания
   const [submittingTask, setSubmittingTask] = useState(false);
 
+  const clearNotices = useCallback(() => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  }, []);
+
   useEffect(() => {
     const tg = window.Telegram?.WebApp;
     if (tg) {
       tg.ready();
       tg.expand();
       const uid = tg.initDataUnsafe?.user?.id;
-      if (typeof uid === "number") {
+      if (typeof uid === "number" && uid > 0) {
         setUserId(uid);
         return;
       }
@@ -88,9 +93,11 @@ export function App() {
     }
   }, [searchParams]);
 
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (showSpinner = true) => {
     if (!userId) return;
-    setLoading(true);
+    if (showSpinner) {
+      setLoading(true);
+    }
     try {
       const [cList, owned, incoming] = await Promise.all([
         apiRequest<Contact[]>(`/api/contacts?owner_telegram_id=${userId}`),
@@ -103,15 +110,24 @@ export function App() {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Ошибка загрузки данных");
     } finally {
-      setLoading(false);
+      if (showSpinner) {
+        setLoading(false);
+      }
     }
   }, [userId]);
 
   useEffect(() => {
-    void refreshData();
+    void refreshData(true);
   }, [refreshData]);
 
+  const handleSelectMenu = (nextMenu: MenuSection) => {
+    clearNotices();
+    setActiveTaskId(null);
+    setMenu(nextMenu);
+  };
+
   const handleSelectContact = (contactId: string) => {
+    clearNotices();
     setSelectedContactId(contactId);
     const contact = contacts.find((c) => c.id === contactId);
     if (contact) {
@@ -121,10 +137,24 @@ export function App() {
     }
   };
 
+  const handleChangeRecipientName = (val: string) => {
+    setRecipientName(val);
+    if (selectedContactId) {
+      setSelectedContactId("");
+    }
+  };
+
+  const handleChangeRecipientTgId = (val: string) => {
+    setRecipientTgId(val);
+    if (selectedContactId) {
+      setSelectedContactId("");
+    }
+  };
+
   const handleCreateInvite = async () => {
     if (!userId) return;
     setCreatingInvite(true);
-    setErrorMsg(null);
+    clearNotices();
     try {
       const info = await apiRequest<InviteLinkInfo>(
         `/api/contacts/invites?owner_telegram_id=${userId}`,
@@ -141,9 +171,11 @@ export function App() {
 
   const handleCreateReminder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userId) return;
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    if (!userId) {
+      setErrorMsg("Не удалось определить пользователя Telegram.");
+      return;
+    }
+    clearNotices();
 
     const parsedTgId = Number(recipientTgId);
     if (!recipientName.trim() || !Number.isFinite(parsedTgId) || parsedTgId <= 0) {
@@ -159,6 +191,10 @@ export function App() {
     const deadlineDate = new Date(deadlineLocal);
     if (Number.isNaN(remindDate.getTime()) || Number.isNaN(deadlineDate.getTime())) {
       setErrorMsg("Некорректные дата и время.");
+      return;
+    }
+    if (deadlineDate.getTime() < remindDate.getTime()) {
+      setErrorMsg("Дедлайн не может быть раньше времени напоминания.");
       return;
     }
 
@@ -190,9 +226,11 @@ export function App() {
       });
 
       setTitle("");
-      setSuccessMsg("Напоминание запланировано.");
+      setBranchesDraft([]);
+      setAllowManualNumber(false);
       setMenu("tasks");
-      await refreshData();
+      await refreshData(false);
+      setSuccessMsg("Напоминание запланировано.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Ошибка создания напоминания");
     } finally {
@@ -207,7 +245,7 @@ export function App() {
   ) => {
     if (!userId) return;
     setSubmittingTask(true);
-    setErrorMsg(null);
+    clearNotices();
     try {
       await apiRequest<Reminder>(`/api/reminders/${reminder.id}/answer`, {
         method: "POST",
@@ -219,8 +257,8 @@ export function App() {
         }),
         idempotent: true,
       });
+      await refreshData(false);
       setSuccessMsg("Задание отмечено, создателю отправлено уведомление.");
-      await refreshData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Ошибка отметки задания");
     } finally {
@@ -235,7 +273,7 @@ export function App() {
   ) => {
     if (!userId) return;
     setSubmittingTask(true);
-    setErrorMsg(null);
+    clearNotices();
     try {
       await apiRequest<Reminder>(`/api/reminders/${reminder.id}/answer`, {
         method: "POST",
@@ -247,8 +285,8 @@ export function App() {
         }),
         idempotent: true,
       });
+      await refreshData(false);
       setSuccessMsg("Значение и подтверждение отправлены создателю.");
-      await refreshData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Ошибка отправки значения");
     } finally {
@@ -272,30 +310,21 @@ export function App() {
         <button
           type="button"
           className={`nav-link ${!activeTaskId && menu === "create" ? "active" : ""}`}
-          onClick={() => {
-            setActiveTaskId(null);
-            setMenu("create");
-          }}
+          onClick={() => handleSelectMenu("create")}
         >
           Создать напоминание
         </button>
         <button
           type="button"
           className={`nav-link ${!activeTaskId && menu === "tasks" ? "active" : ""}`}
-          onClick={() => {
-            setActiveTaskId(null);
-            setMenu("tasks");
-          }}
+          onClick={() => handleSelectMenu("tasks")}
         >
           Мои задачи
         </button>
         <button
           type="button"
           className={`nav-link ${!activeTaskId && menu === "contacts" ? "active" : ""}`}
-          onClick={() => {
-            setActiveTaskId(null);
-            setMenu("contacts");
-          }}
+          onClick={() => handleSelectMenu("contacts")}
         >
           Контакты
         </button>
@@ -304,7 +333,12 @@ export function App() {
       {errorMsg && (
         <div className="alert alert-danger alert-dismissible py-2 small" role="alert">
           {errorMsg}
-          <button type="button" className="btn-close btn-sm" onClick={() => setErrorMsg(null)} />
+          <button
+            type="button"
+            className="btn-close btn-sm"
+            aria-label="Закрыть"
+            onClick={() => setErrorMsg(null)}
+          />
         </div>
       )}
 
@@ -314,6 +348,7 @@ export function App() {
           <button
             type="button"
             className="btn-close btn-sm"
+            aria-label="Закрыть"
             onClick={() => setSuccessMsg(null)}
           />
         </div>
@@ -322,12 +357,9 @@ export function App() {
       {activeTaskId ? (
         <TaskDetailPage
           reminder={currentTask}
-          loading={loading}
+          loading={loading || userId === null}
           submitting={submittingTask}
-          onBackToMenu={() => {
-            setActiveTaskId(null);
-            setMenu("tasks");
-          }}
+          onBackToMenu={() => handleSelectMenu("tasks")}
           onSubmitSimple={handleSubmitSimple}
           onSubmitConditional={handleSubmitConditional}
         />
@@ -347,8 +379,8 @@ export function App() {
           branchesDraft={branchesDraft}
           creatingReminder={creatingReminder}
           onSelectContact={handleSelectContact}
-          onChangeRecipientName={setRecipientName}
-          onChangeRecipientTgId={setRecipientTgId}
+          onChangeRecipientName={handleChangeRecipientName}
+          onChangeRecipientTgId={handleChangeRecipientTgId}
           onChangeTitle={setTitle}
           onChangeRemindAtLocal={setRemindAtLocal}
           onChangeDeadlineLocal={setDeadlineLocal}
@@ -360,7 +392,10 @@ export function App() {
         <MyTasksTab
           incomingReminders={incomingReminders}
           ownedReminders={ownedReminders}
-          onOpenTaskPage={(id) => setActiveTaskId(id)}
+          onOpenTaskPage={(id) => {
+            clearNotices();
+            setActiveTaskId(id);
+          }}
         />
       ) : (
         <ContactsSection

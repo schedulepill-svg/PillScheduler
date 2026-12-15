@@ -1,5 +1,7 @@
 import { API_URL } from "./types";
 
+const DEFAULT_API_BASE_URL = "https://pillscheduler.onrender.com";
+
 declare global {
   interface Window {
     Telegram?: {
@@ -36,7 +38,8 @@ function createIdempotencyKey(): string {
 }
 
 function buildUrl(baseUrl: string, path: string): string {
-  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const effectiveBase = (baseUrl || "").trim() || DEFAULT_API_BASE_URL;
+  const cleanBase = effectiveBase.replace(/\/+$/, "");
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   return `${cleanBase}${cleanPath}`;
 }
@@ -89,6 +92,14 @@ export async function apiRequest<T>(
       });
 
       if (!res.ok) {
+        const isTransientGateway =
+          res.status === 502 || res.status === 503 || res.status === 504;
+        if (isTransientGateway && attempt < canRetry) {
+          window.clearTimeout(timer);
+          await sleep(350 * (attempt + 1));
+          continue;
+        }
+
         let detail = `HTTP ${res.status}`;
         try {
           const errBody = await res.json();

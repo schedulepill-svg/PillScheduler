@@ -2,6 +2,8 @@ export const API_URL: string =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
   "https://pillscheduler.onrender.com";
 
+export type ReminderStatus = "waiting" | "answered" | "expired" | (string & {});
+
 export interface Contact {
   id: string;
   owner_telegram_id: number;
@@ -32,7 +34,7 @@ export interface Reminder {
   notified_at?: string | null;
   deadline_at: string;
   allow_manual_number: boolean;
-  status: "waiting" | "answered" | "expired";
+  status: ReminderStatus;
   selected_branch_id: string | null;
   entered_value: number | null;
   answered_at: string | null;
