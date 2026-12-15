@@ -59,6 +59,7 @@ export function ContactsSection({
 
   const handleCopy = async () => {
     if (!inviteInfo?.invite_url) return;
+    setCopyFailed(false);
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(inviteInfo.invite_url);
@@ -78,15 +79,20 @@ export function ContactsSection({
 
   const handleShare = () => {
     if (!inviteInfo?.invite_url) return;
+    const shareText = `Приглашение в PillScheduler:\n${inviteInfo.invite_url}`;
     const url = `https://t.me/share/url?url=${encodeURIComponent(
       inviteInfo.invite_url
-    )}&text=${encodeURIComponent("Приглашение в PillScheduler")}`;
+    )}&text=${encodeURIComponent(shareText)}`;
 
-    if (typeof window.Telegram?.WebApp?.openTelegramLink === "function") {
-      window.Telegram.WebApp.openTelegramLink(url);
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
+    try {
+      if (typeof window.Telegram?.WebApp?.openTelegramLink === "function") {
+        window.Telegram.WebApp.openTelegramLink(url);
+        return;
+      }
+    } catch {
+      // Переходим к window.open при ошибке моста
     }
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -106,9 +112,10 @@ export function ContactsSection({
 
         {inviteInfo && (
           <div className="p-3 rounded border mb-3">
-            <div className="small text-body-secondary mb-2">
-              Приглашение готово — скопируйте или отправьте в Telegram:
+            <div className="small text-body-secondary mb-1">
+              Приглашение готово — отправьте ссылку другу в Telegram:
             </div>
+            <div className="small text-break font-monospace mb-2">{inviteInfo.invite_url}</div>
             <div className="d-flex gap-2 flex-wrap">
               <button
                 type="button"
@@ -127,7 +134,7 @@ export function ContactsSection({
             </div>
             {copyFailed && (
               <div className="small text-danger mt-2">
-                Не удалось скопировать автоматически. Воспользуйтесь кнопкой «Отправить в Telegram».
+                Не удалось скопировать автоматически. Выделите ссылку выше или нажмите «Отправить в Telegram».
               </div>
             )}
           </div>

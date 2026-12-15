@@ -104,7 +104,11 @@ async def create_contact_invite(
     db.add(invite)
     await db.commit()
 
-    message_text = "Приглашение в PillScheduler — перейдите по кнопке ниже:"
+    message_text = (
+        "Приглашение в PillScheduler.\n"
+        "Перейдите по ссылке и нажмите «Подтвердить контакт»:\n"
+        f"{invite_url}"
+    )
     reply_markup = {
         "inline_keyboard": [
             [{"text": "Открыть приглашение", "url": invite_url}]
