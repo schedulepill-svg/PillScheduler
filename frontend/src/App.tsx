@@ -144,6 +144,7 @@ export function App() {
 
   // Страница создания / редактирования задачи
   const [selectedContactId, setSelectedContactId] = useState("");
+  const [manualRecipient, setManualRecipient] = useState(false);
   const [recipientName, setRecipientName] = useState("");
   const [recipientTgId, setRecipientTgId] = useState("");
   const [title, setTitle] = useState("");
@@ -257,13 +258,40 @@ export function App() {
   }, [userId, refreshData]);
 
   useEffect(() => {
-    if (contacts.length > 0 && !selectedContactId && !recipientTgId && !editingReminderId) {
+    if (
+      contacts.length > 0 &&
+      !selectedContactId &&
+      !recipientTgId &&
+      !manualRecipient &&
+      !editingReminderId
+    ) {
       const first = contacts[0];
       setSelectedContactId(first.id);
       setRecipientName(first.display_name);
       setRecipientTgId(String(first.recipient_telegram_id));
     }
-  }, [contacts, selectedContactId, recipientTgId, editingReminderId]);
+  }, [contacts, selectedContactId, recipientTgId, manualRecipient, editingReminderId]);
+
+  const resetFormState = useCallback(() => {
+    setEditingReminderId(null);
+    setManualRecipient(false);
+    setTitle("");
+    setBranchesDraft([]);
+    setAllowManualNumber(false);
+    setRepeatMode("once");
+    setRepeatUntilDate("");
+    setTaskKind("reminder");
+    if (contacts.length > 0) {
+      const first = contacts[0];
+      setSelectedContactId(first.id);
+      setRecipientName(first.display_name);
+      setRecipientTgId(String(first.recipient_telegram_id));
+    } else {
+      setSelectedContactId("");
+      setRecipientName("");
+      setRecipientTgId("");
+    }
+  }, [contacts]);
 
   const openPage = (nextPage: MenuPage) => {
     clearNotices();
@@ -271,6 +299,7 @@ export function App() {
     setIsDirectTaskEntry(false);
     if (nextPage !== "create") {
       setEditingReminderId(null);
+      setManualRecipient(false);
     }
     setPage(nextPage);
   };
@@ -278,13 +307,17 @@ export function App() {
   const handleSelectContact = (contactId: string) => {
     clearNotices();
     setSelectedContactId(contactId);
+    if (!contactId) {
+      setManualRecipient(true);
+      setRecipientName("");
+      setRecipientTgId("");
+      return;
+    }
+    setManualRecipient(false);
     const contact = contacts.find((c) => c.id === contactId);
     if (contact) {
       setRecipientName(contact.display_name);
       setRecipientTgId(String(contact.recipient_telegram_id));
-    } else {
-      setRecipientName("");
-      setRecipientTgId("");
     }
   };
 
@@ -312,6 +345,7 @@ export function App() {
       (c) => c.recipient_telegram_id === reminder.recipient_telegram_id
     );
     setSelectedContactId(matchedContact ? matchedContact.id : "");
+    setManualRecipient(!matchedContact);
     setRecipientName(reminder.recipient_name || "");
     setRecipientTgId(String(reminder.recipient_telegram_id));
     setTitle(reminder.title);
@@ -470,7 +504,6 @@ export function App() {
           editingReminderId,
           updateBody
         );
-        setEditingReminderId(null);
         setSuccessMsg("Изменения сохранены.");
       } else {
         const payload: CreateReminderPayload & {
@@ -503,12 +536,7 @@ export function App() {
         );
       }
 
-      setTitle("");
-      setBranchesDraft([]);
-      setAllowManualNumber(false);
-      setRepeatMode("once");
-      setRepeatUntilDate("");
-      setTaskKind("reminder");
+      resetFormState();
       setPage("tasks");
       await refreshData(false);
     } catch (err) {
