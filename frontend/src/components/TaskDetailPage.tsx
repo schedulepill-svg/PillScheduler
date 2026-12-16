@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import type { Reminder } from "../types";
-import { formatDateTime } from "../utils";
+import { formatDate, formatDateTime } from "../utils";
 
 interface TaskDetailPageProps {
   reminder: Reminder | null;
@@ -40,7 +40,7 @@ export function TaskDetailPage({
   if (loading && !reminder) {
     return (
       <div className="card shadow-sm">
-        <div className="card-body py-4 text-center text-body-secondary">Загрузка задания...</div>
+        <div className="card-body py-4 text-center text-body-secondary">Загружаем...</div>
       </div>
     );
   }
@@ -49,9 +49,9 @@ export function TaskDetailPage({
     return (
       <div className="card shadow-sm">
         <div className="card-body">
-          <h5 className="card-title">Задание не найдено</h5>
+          <h5 className="card-title">Задача не найдена</h5>
           <p className="text-body-secondary small mb-3">
-            Возможно, оно уже удалено или недоступно для вашего аккаунта.
+            Возможно, её удалили или она недоступна для вашего аккаунта.
           </p>
           {showBackButton && (
             <button type="button" className="btn btn-success btn-sm" onClick={onBackToMenu}>
@@ -63,11 +63,13 @@ export function TaskDetailPage({
     );
   }
 
-  const isSchedule = "kind" in reminder && reminder.kind === "schedule";
+  const isSchedule = reminder.kind === "schedule";
   const repeatUntil =
-    "repeat_until" in reminder && typeof reminder.repeat_until === "string" && reminder.repeat_until
+    typeof reminder.repeat_until === "string" && reminder.repeat_until
       ? reminder.repeat_until
       : null;
+  const scheduleNote =
+    typeof reminder.note === "string" && reminder.note.trim() ? reminder.note.trim() : null;
 
   const sortedBranches = [...reminder.branches].sort((a, b) => a.sort_order - b.sort_order);
   const isConditional =
@@ -95,7 +97,7 @@ export function TaskDetailPage({
     setLocalError(null);
     if (parsedVal === null) {
       setConditionChecked(false);
-      setLocalError("Введите числовое значение.");
+      setLocalError("Введите число.");
       return;
     }
     setConditionChecked(true);
@@ -106,7 +108,7 @@ export function TaskDetailPage({
     setLocalError(null);
     if (parsedVal === null) {
       setConditionChecked(false);
-      setLocalError("Введите числовое значение.");
+      setLocalError("Введите число.");
       return;
     }
     await onSubmitConditional(reminder, parsedVal, complaints.trim() || null);
@@ -124,13 +126,13 @@ export function TaskDetailPage({
   const statusBadgeText =
     reminder.status === "waiting"
       ? isSchedule
-        ? "График приёма"
-        : "Ожидает отметки"
+        ? "График"
+        : "Ждёт отметки"
       : reminder.status === "answered"
-      ? "Выполнено"
+      ? "Отмечено"
       : reminder.status === "cancelled"
       ? "Остановлено"
-      : "Просрочено";
+      : "Время вышло";
 
   return (
     <div className="card shadow-sm">
@@ -142,7 +144,7 @@ export function TaskDetailPage({
             </button>
           ) : (
             <span className="small text-body-secondary">
-              {isSchedule ? "График приёма" : "Отметка задания"}
+              {isSchedule ? "График" : "Напоминание"}
             </span>
           )}
           <div className="d-flex align-items-center gap-2 flex-wrap">
@@ -150,7 +152,7 @@ export function TaskDetailPage({
               <span className="badge text-bg-info">Только просмотр</span>
             )}
             {reminder.repeat_mode === "daily" && (
-              <span className="badge text-bg-secondary">Ежедневно</span>
+              <span className="badge text-bg-secondary">Каждый день</span>
             )}
             <span className={`badge ${statusBadgeClass}`}>{statusBadgeText}</span>
           </div>
@@ -161,10 +163,10 @@ export function TaskDetailPage({
           {isSchedule ? (
             <>Время: {formatDateTime(reminder.remind_at || reminder.deadline_at)}</>
           ) : (
-            <>Дедлайн: {formatDateTime(reminder.deadline_at)}</>
+            <>Отметить до: {formatDateTime(reminder.deadline_at)}</>
           )}
           {repeatUntil && (
-            <> • До {formatDateTime(repeatUntil)} включительно</>
+            <> • До {formatDate(repeatUntil)} включительно</>
           )}
         </div>
 
@@ -176,36 +178,36 @@ export function TaskDetailPage({
 
         {isSchedule ? (
           <div className="p-3 rounded border">
-            <div className="fw-medium mb-1">Режим просмотра расписания</div>
+            <div className="fw-medium mb-1">График приёма</div>
             <div className="small text-body-secondary">
-              Этот пункт настроен как график приёма: подтверждение и ввод значений не требуются.
+              {scheduleNote || "Только просмотр расписания — отмечать ничего не нужно."}
             </div>
           </div>
         ) : isDone ? (
           <div className="p-3 rounded border">
             <div className="fw-medium mb-1">
               {reminder.status === "answered"
-                ? "Задание отмечено"
+                ? "Отмечено"
                 : reminder.status === "cancelled"
-                ? "Задание остановлено"
-                : "Время задания истекло"}
+                ? "Остановлено"
+                : "Время вышло"}
             </div>
             {reminder.entered_value !== null && (
-              <div className="small">Введённое значение: {reminder.entered_value}</div>
+              <div className="small">Число: {reminder.entered_value}</div>
             )}
             {chosenBranch && (
-              <div className="small">Результат: {chosenBranch.user_reply || chosenBranch.label}</div>
+              <div className="small">Итог: {chosenBranch.user_reply || chosenBranch.label}</div>
             )}
             {reminder.answered_at && (
               <div className="small text-body-secondary mt-1">
-                Отмечено: {formatDateTime(reminder.answered_at)}
+                Когда отмечено: {formatDateTime(reminder.answered_at)}
               </div>
             )}
           </div>
         ) : isConditional ? (
           <form onSubmit={(e) => void handleConditionalSubmit(e)}>
             <div className="mb-3">
-              <label className="form-label small text-body-secondary">Введите показатель</label>
+              <label className="form-label small text-body-secondary">Введите число</label>
               <div className="input-group">
                 <input
                   type="number"
@@ -218,7 +220,7 @@ export function TaskDetailPage({
                       setConditionChecked(false);
                     }
                   }}
-                  placeholder="Например, 100"
+                  placeholder="90"
                   disabled={submitting}
                 />
                 <button
@@ -227,7 +229,7 @@ export function TaskDetailPage({
                   onClick={handleCheckCondition}
                   disabled={submitting}
                 >
-                  Проверить условие
+                  Проверить
                 </button>
               </div>
             </div>
@@ -236,18 +238,16 @@ export function TaskDetailPage({
               <>
                 {matchedBranch ? (
                   <div className="alert alert-success py-2 px-3 small mb-3">
-                    Действие по условию: <strong>{matchedBranch.user_reply || matchedBranch.label}</strong>
+                    Что сделать: <strong>{matchedBranch.user_reply || matchedBranch.label}</strong>
                   </div>
                 ) : (
                   <div className="alert alert-warning py-2 px-3 small mb-3">
-                    Для значения <strong>{parsedVal}</strong> не настроено отдельного действия.
+                    Для числа <strong>{parsedVal}</strong> правило не задано.
                   </div>
                 )}
 
                 <div className="mb-3">
-                  <label className="form-label small text-body-secondary">
-                    Жалобы / самочувствие
-                  </label>
+                  <label className="form-label small text-body-secondary">Как самочувствие</label>
                   <input
                     type="text"
                     className="form-control"
@@ -259,7 +259,7 @@ export function TaskDetailPage({
                 </div>
 
                 <button type="submit" className="btn btn-success w-100" disabled={submitting}>
-                  {submitting ? "Сохранение..." : "Отметить выполненным"}
+                  {submitting ? "Сохраняем..." : "Сохранить отметку"}
                 </button>
               </>
             )}
@@ -267,7 +267,7 @@ export function TaskDetailPage({
         ) : (
           <div>
             <div className="mb-3">
-              <label className="form-label small text-body-secondary">Жалобы / самочувствие</label>
+              <label className="form-label small text-body-secondary">Как самочувствие</label>
               <input
                 type="text"
                 className="form-control"
@@ -289,7 +289,7 @@ export function TaskDetailPage({
                     void onSubmitSimple(reminder, branch.id, complaints.trim() || null)
                   }
                 >
-                  {submitting ? "Отправка..." : branch.label}
+                  {submitting ? "Сохраняем..." : branch.label}
                 </button>
               ))}
             </div>

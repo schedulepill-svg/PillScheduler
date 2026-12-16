@@ -47,18 +47,18 @@ function renderOwnedStatusBadge(r: Reminder) {
     return <span className="badge text-bg-warning">Остановлено</span>;
   }
   if (r.status === "answered") {
-    return <span className="badge text-bg-success">Выполнено</span>;
+    return <span className="badge text-bg-success">Отмечено</span>;
   }
   if (r.status === "expired") {
-    return <span className="badge text-bg-danger">Просрочено</span>;
+    return <span className="badge text-bg-danger">Время вышло</span>;
   }
   if (isScheduleItem(r)) {
-    return <span className="badge text-bg-info">График (просмотр)</span>;
+    return <span className="badge text-bg-info">График</span>;
   }
   if (r.notified_at) {
-    return <span className="badge text-bg-info">Отправлено, ждём ответ</span>;
+    return <span className="badge text-bg-info">Отправлено</span>;
   }
-  return <span className="badge text-bg-secondary">Запланировано</span>;
+  return <span className="badge text-bg-secondary">Ждёт отправки</span>;
 }
 
 interface PaginationBarProps {
@@ -86,23 +86,23 @@ function PaginationBar({
   return (
     <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 pt-2 border-top small">
       <div className="text-body-secondary">
-        Показано {startItem}–{endItem} из {totalItems}
+        {startItem}–{endItem} из {totalItems}
       </div>
 
       <div className="d-flex align-items-center gap-2 flex-wrap">
         <select
           className="form-select form-select-sm w-auto"
-          aria-label="Элементов на странице"
+          aria-label="Сколько показывать на странице"
           value={pageSize}
           onChange={(e) => onPageSizeChange(Number(e.target.value))}
         >
-          <option value={5}>5 / стр.</option>
-          <option value={10}>10 / стр.</option>
-          <option value={20}>20 / стр.</option>
+          <option value={5}>5 на стр.</option>
+          <option value={10}>10 на стр.</option>
+          <option value={20}>20 на стр.</option>
         </select>
 
         {totalPages > 1 && (
-          <div className="btn-group btn-group-sm" role="group" aria-label="Навигация по страницам">
+          <div className="btn-group btn-group-sm" role="group" aria-label="Страницы">
             <button
               type="button"
               className="btn btn-outline-success"
@@ -144,7 +144,7 @@ export function MyTasksTab({
   const [incPage, setIncPage] = useState(1);
   const [incPageSize, setIncPageSize] = useState(DEFAULT_PAGE_SIZE);
 
-  // Блок 2: созданные мной задачи (фильтры и пагинация)
+  // Блок 2: исходящие задачи (фильтры и пагинация)
   const [ownQuery, setOwnQuery] = useState("");
   const [ownStatus, setOwnStatus] = useState<OwnedFilterStatus>("all");
   const [ownKind, setOwnKind] = useState<KindFilter>("all");
@@ -184,7 +184,7 @@ export function MyTasksTab({
       }
 
       if (q) {
-        const hay = `${r.title} ${r.recipient_name || ""}`.toLowerCase();
+        const hay = `${r.title} ${r.note || ""} ${r.recipient_name || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -223,7 +223,7 @@ export function MyTasksTab({
       }
 
       if (q) {
-        const hay = `${r.title} ${r.recipient_name || ""} ${r.recipient_telegram_id}`.toLowerCase();
+        const hay = `${r.title} ${r.note || ""} ${r.recipient_name || ""} ${r.recipient_telegram_id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -244,11 +244,11 @@ export function MyTasksTab({
 
   return (
     <div className="d-flex flex-column gap-4">
-      {/* БЛОК 1: Входящие задачи и графики */}
+      {/* БЛОК 1: Входящие */}
       <div className="card shadow-sm">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-3">
-            <h5 className="mb-0">Что мне нужно сделать и отметить</h5>
+            <h5 className="mb-0">Входящие</h5>
             <span className="badge text-bg-success">{actionableCount}</span>
           </div>
 
@@ -257,7 +257,7 @@ export function MyTasksTab({
               <input
                 type="search"
                 className="form-control form-control-sm"
-                placeholder="Поиск по задаче..."
+                placeholder="Поиск..."
                 value={incQuery}
                 onChange={(e) => setIncQuery(e.target.value)}
               />
@@ -265,28 +265,28 @@ export function MyTasksTab({
             <div className="col-6 col-sm-4">
               <select
                 className="form-select form-select-sm"
-                aria-label="Фильтр статуса входящих задач"
+                aria-label="Статус входящих"
                 value={incStatus}
                 onChange={(e) => setIncStatus(e.target.value as IncomingFilterStatus)}
               >
-                <option value="all">Все статусы</option>
-                <option value="actionable">К отметке</option>
-                <option value="schedule">Графики приёма</option>
-                <option value="answered">Выполнено</option>
-                <option value="expired">Просрочено</option>
+                <option value="all">Все</option>
+                <option value="actionable">Нужно отметить</option>
+                <option value="schedule">Графики</option>
+                <option value="answered">Отмечено</option>
+                <option value="expired">Время вышло</option>
                 <option value="cancelled">Остановлено</option>
               </select>
             </div>
             <div className="col-6 col-sm-3">
               <select
                 className="form-select form-select-sm"
-                aria-label="Фильтр повторения входящих задач"
+                aria-label="Повтор входящих"
                 value={incRepeat}
                 onChange={(e) => setIncRepeat(e.target.value as RepeatFilter)}
               >
                 <option value="all">Любой повтор</option>
                 <option value="once">Один раз</option>
-                <option value="daily">Ежедневно</option>
+                <option value="daily">Каждый день</option>
               </select>
             </div>
           </div>
@@ -294,14 +294,16 @@ export function MyTasksTab({
           {pagedIncoming.length === 0 ? (
             <div className="text-body-secondary small py-2">
               {incomingReminders.length === 0
-                ? "Нет заданий, которые нужно выполнить и отметить прямо сейчас."
-                : "По выбранным фильтрам задач не найдено."}
+                ? "Пока нет входящих задач."
+                : "Ничего не найдено."}
             </div>
           ) : (
             <div className="d-flex flex-column gap-2">
               {pagedIncoming.map((r) => {
                 const schedule = isScheduleItem(r);
                 const repeatUntil = getRepeatUntilValue(r);
+                const noteText =
+                  typeof r.note === "string" && r.note.trim() ? r.note.trim() : null;
 
                 return (
                   <div key={r.id} className="border rounded p-2 px-3">
@@ -310,16 +312,16 @@ export function MyTasksTab({
                         <div className="d-flex align-items-center gap-2 flex-wrap">
                           <span className="fw-semibold">{r.title}</span>
                           {schedule && (
-                            <span className="badge text-bg-info">График приёма</span>
+                            <span className="badge text-bg-info">График</span>
                           )}
                           {r.repeat_mode === "daily" && (
-                            <span className="badge text-bg-secondary">Ежедневно</span>
+                            <span className="badge text-bg-secondary">Каждый день</span>
                           )}
                           {r.status === "answered" && (
-                            <span className="badge text-bg-success">Выполнено</span>
+                            <span className="badge text-bg-success">Отмечено</span>
                           )}
                           {r.status === "expired" && (
-                            <span className="badge text-bg-danger">Просрочено</span>
+                            <span className="badge text-bg-danger">Время вышло</span>
                           )}
                           {r.status === "cancelled" && (
                             <span className="badge text-bg-warning">Остановлено</span>
@@ -328,13 +330,14 @@ export function MyTasksTab({
                             <span className="badge text-bg-info">Отправлено</span>
                           )}
                         </div>
+                        {noteText && (
+                          <div className="small text-body-secondary mt-1">{noteText}</div>
+                        )}
                         <div className="small text-body-secondary">
                           {schedule ? (
-                            <>
-                              Время: {formatDateTime(r.remind_at || r.deadline_at)} • Только просмотр
-                            </>
+                            <>Время: {formatDateTime(r.remind_at || r.deadline_at)}</>
                           ) : (
-                            <>Дедлайн: {formatDateTime(r.deadline_at)}</>
+                            <>Отметить до: {formatDateTime(r.deadline_at)}</>
                           )}
                           {repeatUntil && (
                             <> • До {formatDate(repeatUntil)} включительно</>
@@ -369,11 +372,11 @@ export function MyTasksTab({
         </div>
       </div>
 
-      {/* БЛОК 2: Задачи, созданные мной */}
+      {/* БЛОК 2: Исходящие */}
       <div className="card shadow-sm">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-3">
-            <h5 className="mb-0">Задачи, созданные мной другим</h5>
+            <h5 className="mb-0">Исходящие</h5>
             <span className="badge text-bg-secondary">{ownedReminders.length}</span>
           </div>
 
@@ -382,7 +385,7 @@ export function MyTasksTab({
               <input
                 type="search"
                 className="form-control form-control-sm"
-                placeholder="Поиск по задаче или получателю..."
+                placeholder="Поиск по задаче или кому..."
                 value={ownQuery}
                 onChange={(e) => setOwnQuery(e.target.value)}
               />
@@ -390,33 +393,33 @@ export function MyTasksTab({
             <div className="col-4 col-sm-3">
               <select
                 className="form-select form-select-sm"
-                aria-label="Фильтр статуса созданных задач"
+                aria-label="Статус исходящих"
                 value={ownStatus}
                 onChange={(e) => setOwnStatus(e.target.value as OwnedFilterStatus)}
               >
-                <option value="all">Все статусы</option>
-                <option value="waiting">Активные</option>
-                <option value="answered">Выполнено</option>
-                <option value="expired">Просрочено</option>
+                <option value="all">Все</option>
+                <option value="waiting">Ждут</option>
+                <option value="answered">Отмечено</option>
+                <option value="expired">Время вышло</option>
                 <option value="cancelled">Остановлено</option>
               </select>
             </div>
             <div className="col-4 col-sm-3">
               <select
                 className="form-select form-select-sm"
-                aria-label="Фильтр типа созданных задач"
+                aria-label="Вид исходящих"
                 value={ownKind}
                 onChange={(e) => setOwnKind(e.target.value as KindFilter)}
               >
-                <option value="all">Все типы</option>
+                <option value="all">Все виды</option>
                 <option value="reminder">Напоминания</option>
-                <option value="schedule">Графики приёма</option>
+                <option value="schedule">Графики</option>
               </select>
             </div>
             <div className="col-4 col-sm-2">
               <select
                 className="form-select form-select-sm"
-                aria-label="Фильтр повторения созданных задач"
+                aria-label="Повтор исходящих"
                 value={ownRepeat}
                 onChange={(e) => setOwnRepeat(e.target.value as RepeatFilter)}
               >
@@ -430,8 +433,8 @@ export function MyTasksTab({
           {pagedOwned.length === 0 ? (
             <div className="text-body-secondary small py-2">
               {ownedReminders.length === 0
-                ? "Вы пока не создавали напоминаний для других пользователей."
-                : "По выбранным фильтрам задач не найдено."}
+                ? "Вы пока ничего не создавали для других."
+                : "Ничего не найдено."}
             </div>
           ) : (
             <div className="d-flex flex-column gap-2">
@@ -440,6 +443,8 @@ export function MyTasksTab({
                 const recipientLabel = r.recipient_name?.trim() || "Получатель";
                 const schedule = isScheduleItem(r);
                 const repeatUntil = getRepeatUntilValue(r);
+                const noteText =
+                  typeof r.note === "string" && r.note.trim() ? r.note.trim() : null;
                 const complaintsText =
                   typeof r.complaints === "string" && r.complaints.trim()
                     ? r.complaints.trim()
@@ -451,19 +456,23 @@ export function MyTasksTab({
                       <div className="d-flex align-items-center gap-2 flex-wrap">
                         <span className="fw-semibold">{r.title}</span>
                         {schedule && (
-                          <span className="badge text-bg-info">График приёма</span>
+                          <span className="badge text-bg-info">График</span>
                         )}
                         {r.repeat_mode === "daily" && (
-                          <span className="badge text-bg-secondary">Ежедневно</span>
+                          <span className="badge text-bg-secondary">Каждый день</span>
                         )}
                       </div>
                       {renderOwnedStatusBadge(r)}
                     </div>
 
+                    {noteText && (
+                      <div className="small text-body-secondary mb-1">{noteText}</div>
+                    )}
+
                     <div className="small text-body-secondary">
                       Кому: <strong>{recipientLabel}</strong> ({r.recipient_telegram_id})
                       {!schedule && (
-                        <> • Дедлайн: {formatDateTime(r.deadline_at)}</>
+                        <> • Отметить до: {formatDateTime(r.deadline_at)}</>
                       )}
                       {repeatUntil && (
                         <> • До {formatDate(repeatUntil)} включительно</>
@@ -474,22 +483,22 @@ export function MyTasksTab({
                       <div className="small mt-2 pt-2 border-top">
                         {r.entered_value !== null && (
                           <div>
-                            Значение: <strong>{r.entered_value}</strong>
+                            Число: <strong>{r.entered_value}</strong>
                           </div>
                         )}
                         {chosen && (
                           <div>
-                            Результат: <strong>{chosen.user_reply || chosen.label}</strong>
+                            Итог: <strong>{chosen.user_reply || chosen.label}</strong>
                           </div>
                         )}
                         {complaintsText && (
                           <div>
-                            Комментарий: <strong>{complaintsText}</strong>
+                            Самочувствие: <strong>{complaintsText}</strong>
                           </div>
                         )}
                         {r.answered_at && (
                           <div className="text-body-secondary">
-                            Отмечено: {formatDateTime(r.answered_at)}
+                            Когда отмечено: {formatDateTime(r.answered_at)}
                           </div>
                         )}
                       </div>
@@ -503,7 +512,7 @@ export function MyTasksTab({
                             className="btn btn-outline-secondary btn-sm"
                             onClick={() => onEditReminder(r)}
                           >
-                            Редактировать
+                            Изменить
                           </button>
                         )}
                         {onCancelReminder && r.status === "waiting" && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Contact, InviteLinkInfo } from "../types";
+import { formatDateTime } from "../utils";
 
 interface ContactsSectionProps {
   contacts: Contact[];
@@ -125,17 +126,15 @@ export function ContactsSection({
         {inviteInfo && (
           <div className="p-3 rounded border mb-3">
             <div className="small text-body-secondary mb-1">
-              Приглашение готово — откройте чат с ботом или отправьте ссылку другу в Telegram:
+              Приглашение готово — откройте чат с ботом или отправьте ссылку в Telegram:
             </div>
-            <div className="small text-break font-monospace mb-2">{inviteInfo.invite_url}</div>
+            <div className="small text-break font-monospace mb-1">{inviteInfo.invite_url}</div>
+            {inviteInfo.expires_at && (
+              <div className="small text-body-secondary mb-2">
+                Действует до: {formatDateTime(inviteInfo.expires_at)}
+              </div>
+            )}
             <div className="d-flex gap-2 flex-wrap">
-              <button
-                type="button"
-                className="btn btn-sm btn-success"
-                onClick={handleOpenBotChat}
-              >
-                Открыть чат с ботом
-              </button>
               <button
                 type="button"
                 className="btn btn-sm btn-success"
@@ -145,10 +144,17 @@ export function ContactsSection({
               </button>
               <button
                 type="button"
-                className="btn btn-sm btn-success"
+                className="btn btn-sm btn-outline-success"
                 onClick={handleShare}
               >
                 Отправить в Telegram
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-success"
+                onClick={handleOpenBotChat}
+              >
+                Открыть чат с ботом
               </button>
             </div>
             {copyFailed && (
@@ -172,7 +178,7 @@ export function ContactsSection({
                   key={c.id}
                   type="button"
                   onClick={() => onSelectContact(c.id)}
-                  className={`btn text-start d-flex justify-content-between align-items-center px-3 py-2 border ${
+                  className={`btn btn-light text-start d-flex justify-content-between align-items-center px-3 py-2 border ${
                     isSelected ? "border-success border-2" : ""
                   }`}
                 >

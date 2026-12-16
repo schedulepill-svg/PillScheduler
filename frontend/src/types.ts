@@ -39,6 +39,7 @@ export interface Reminder {
   recipient_name: string;
   title: string;
   kind?: ReminderKind;
+  note?: string | null;
   remind_at?: string;
   notified_at?: string | null;
   deadline_at: string;
@@ -80,6 +81,7 @@ export interface CreateReminderPayload {
   recipient_name: string;
   title: string;
   kind?: ReminderKind;
+  note?: string | null;
   remind_at?: string;
   deadline_at: string;
   allow_manual_number: boolean;
@@ -93,6 +95,7 @@ export interface UpdateReminderPayload {
   recipient_name?: string;
   title?: string;
   kind?: ReminderKind;
+  note?: string | null;
   remind_at?: string;
   deadline_at?: string;
   allow_manual_number?: boolean;

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import type { BranchDraft, Contact, InviteLinkInfo, RepeatMode } from "../types";
+import type { BranchDraft, Contact, InviteLinkInfo, ReminderKind, RepeatMode } from "../types";
 
-export type TaskKind = "reminder" | "schedule";
+export type TaskKind = ReminderKind;
 type ScenarioMode = "simple" | "binary" | "schedule";
 type CompareOp = "gt" | "gte" | "lt" | "lte";
 
@@ -15,6 +15,7 @@ interface CreateTabProps {
   recipientName: string;
   recipientTgId: string;
   title: string;
+  scheduleNote?: string;
   remindAtLocal: string;
   deadlineLocal: string;
   allowManualNumber: boolean;
@@ -28,6 +29,7 @@ interface CreateTabProps {
   onChangeRecipientName: (value: string) => void;
   onChangeRecipientTgId: (value: string) => void;
   onChangeTitle: (value: string) => void;
+  onChangeScheduleNote?: (value: string) => void;
   onChangeRemindAtLocal: (value: string) => void;
   onChangeDeadlineLocal: (value: string) => void;
   onChangeAllowManualNumber: (checked: boolean) => void;
@@ -67,8 +69,8 @@ function buildBinaryBranches(
 ): BranchDraft[] {
   const num = Number(thresholdRaw);
   const valid = thresholdRaw.trim() !== "" && Number.isFinite(num);
-  const tText = trueAction.trim() || "Выполнить действие А";
-  const fText = falseAction.trim() || "Выполнить действие Б";
+  const tText = trueAction.trim() || "Сделать по условию";
+  const fText = falseAction.trim() || "Сделать в остальных случаях";
 
   let trueMin = "";
   let trueMax = "";
@@ -137,6 +139,7 @@ export function CreateTab({
   recipientName,
   recipientTgId,
   title,
+  scheduleNote,
   remindAtLocal,
   deadlineLocal,
   allowManualNumber,
@@ -149,6 +152,7 @@ export function CreateTab({
   onChangeRecipientName,
   onChangeRecipientTgId,
   onChangeTitle,
+  onChangeScheduleNote,
   onChangeRemindAtLocal,
   onChangeDeadlineLocal,
   onChangeAllowManualNumber,
@@ -164,14 +168,16 @@ export function CreateTab({
   const [manualRecipientMode, setManualRecipientMode] = useState<boolean>(
     () => !selectedContactId && contacts.length > 0
   );
+  const [internalNote, setInternalNote] = useState<string>("");
   const [internalRepeat, setInternalRepeat] = useState<RepeatMode>("once");
   const [internalRepeatUntil, setInternalRepeatUntil] = useState<string>("");
   const [op, setOp] = useState<CompareOp>("gt");
   const [threshold, setThreshold] = useState("90");
-  const [trueAction, setTrueAction] = useState("Выпей таблетку Х");
-  const [falseAction, setFalseAction] = useState("Выпей таблетку У");
+  const [trueAction, setTrueAction] = useState("Выпить таблетку 1");
+  const [falseAction, setFalseAction] = useState("Выпить таблетку 2");
 
   const hasContacts = contacts.length > 0;
+  const activeNote: string = scheduleNote ?? internalNote;
   const activeRepeat: RepeatMode = repeatMode ?? internalRepeat;
   const activeRepeatUntil: string = repeatUntilDate ?? internalRepeatUntil;
 
@@ -184,6 +190,11 @@ export function CreateTab({
       setManualRecipientMode(false);
     }
   }, [selectedContactId]);
+
+  const handleNoteChange = (val: string) => {
+    setInternalNote(val);
+    onChangeScheduleNote?.(val);
+  };
 
   const handleRepeatChange = (next: RepeatMode) => {
     setInternalRepeat(next);
@@ -249,13 +260,12 @@ export function CreateTab({
     <form onSubmit={onCreateReminder} className="card shadow-sm">
       <div className="card-body">
         <h5 className="card-title mb-3">
-          {mode === "schedule" ? "Новый график приёма" : "Новое напоминание"}
+          {mode === "schedule" ? "Новый график" : "Новое напоминание"}
         </h5>
 
-        {/* 1. Выбор вида задачи вверху */}
         <div className="mb-3">
           <label htmlFor="taskTypeDropdown" className="form-label small text-body-secondary">
-            Вид задачи
+            Что отправить
           </label>
           <select
             id="taskTypeDropdown"
@@ -263,18 +273,12 @@ export function CreateTab({
             value={mode}
             onChange={(e) => syncMode(e.target.value as ScenarioMode)}
           >
-            <option value="simple">Обычное напоминание (Принято / Пропущено)</option>
-            <option value="binary">Напоминание с условием по числу</option>
-            <option value="schedule">График приёма (только просмотр, без отметки)</option>
+            <option value="simple">Напоминание с кнопками «Принято» / «Пропущено»</option>
+            <option value="binary">Напоминание по числу (например, давление или пульс)</option>
+            <option value="schedule">График (просто показать расписание без отметки)</option>
           </select>
-          {mode === "schedule" && (
-            <div className="form-text small">
-              Только просмотр расписания — без кнопки отметки действия и без дедлайна.
-            </div>
-          )}
         </div>
 
-        {/* 2. Получатель: контакт или вручную по Telegram ID */}
         <div className="mb-3">
           {hasContacts && (
             <>
@@ -282,7 +286,7 @@ export function CreateTab({
                 htmlFor="recipientDropdown"
                 className="form-label small text-body-secondary"
               >
-                Получатель
+                Кому отправить
               </label>
               <select
                 id="recipientDropdown"
@@ -295,7 +299,7 @@ export function CreateTab({
                     {c.display_name} ({c.recipient_telegram_id})
                   </option>
                 ))}
-                <option value="__manual__">Отправить по Telegram ID вручную…</option>
+                <option value="__manual__">По Telegram ID вручную</option>
               </select>
             </>
           )}
@@ -303,34 +307,33 @@ export function CreateTab({
           {showManualRecipient && (
             <div className={`row g-2 ${hasContacts ? "mt-2" : ""}`}>
               <div className="col-12 col-sm-6">
-                <label className="form-label small text-body-secondary">Имя получателя</label>
+                <label className="form-label small text-body-secondary">Имя</label>
                 <input
                   type="text"
                   className="form-control"
                   value={recipientName}
                   onChange={(e) => onChangeRecipientName(e.target.value)}
-                  placeholder="Например, Мама"
+                  placeholder="Мама"
                 />
               </div>
               <div className="col-12 col-sm-6">
-                <label className="form-label small text-body-secondary">
-                  Telegram ID получателя
-                </label>
+                <label className="form-label small text-body-secondary">Telegram ID</label>
                 <input
                   type="number"
                   className="form-control"
                   value={recipientTgId}
                   onChange={(e) => onChangeRecipientTgId(e.target.value)}
-                  placeholder="Например, 123456789"
+                  placeholder="123456789"
                 />
               </div>
             </div>
           )}
         </div>
 
-        {/* 3. Название задачи / препарата */}
         <div className="mb-3">
-          <label className="form-label small text-body-secondary">Задача / препарат</label>
+          <label className="form-label small text-body-secondary">
+            {mode === "schedule" ? "Название графика" : "Что сделать"}
+          </label>
           <input
             type="text"
             className="form-control"
@@ -338,20 +341,33 @@ export function CreateTab({
             onChange={(e) => onChangeTitle(e.target.value)}
             placeholder={
               mode === "schedule"
-                ? "Например, Курс витамина D3 — утренний приём"
+                ? "Витамин D3 — утром"
                 : mode === "simple"
-                ? "Например, 9:00 Престанс 2,5 мг"
-                : "Например, Измерить давление"
+                ? "Выпить таблетку утром"
+                : "Измерить давление"
             }
           />
         </div>
 
-        {/* 4. Время отправки и дедлайн */}
+        {mode === "schedule" && (
+          <div className="mb-3">
+            <label htmlFor="scheduleNoteTextarea" className="form-label small text-body-secondary">
+              Текст графика
+            </label>
+            <textarea
+              id="scheduleNoteTextarea"
+              className="form-control"
+              rows={3}
+              value={activeNote}
+              onChange={(e) => handleNoteChange(e.target.value)}
+              placeholder="Дозировка, дни и время приёма"
+            />
+          </div>
+        )}
+
         <div className="row g-2 mb-3">
           <div className={mode === "schedule" ? "col-12" : "col-12 col-sm-6"}>
-            <label className="form-label small text-body-secondary">
-              {mode === "schedule" ? "Время отправки" : "Когда отправить (время)"}
-            </label>
+            <label className="form-label small text-body-secondary">Когда отправить</label>
             <input
               type="datetime-local"
               className="form-control"
@@ -361,7 +377,7 @@ export function CreateTab({
           </div>
           {mode !== "schedule" && (
             <div className="col-12 col-sm-6">
-              <label className="form-label small text-body-secondary">Дедлайн ответа</label>
+              <label className="form-label small text-body-secondary">Отметить до</label>
               <input
                 type="datetime-local"
                 className="form-control"
@@ -372,9 +388,8 @@ export function CreateTab({
           )}
         </div>
 
-        {/* 5. Повторение и период «до какого числа включительно» */}
         <div className="mb-3">
-          <label className="form-label small text-body-secondary d-block">Повторение</label>
+          <label className="form-label small text-body-secondary d-block">Повторять</label>
           <div className="btn-group w-100" role="group">
             <button
               type="button"
@@ -399,7 +414,7 @@ export function CreateTab({
           {activeRepeat === "daily" && (
             <div className="mt-2">
               <label className="form-label small text-body-secondary">
-                Повторять до (включительно)
+                До какой даты (включительно)
               </label>
               <input
                 type="date"
@@ -411,12 +426,11 @@ export function CreateTab({
           )}
         </div>
 
-        {/* 6. Условие по числу (только для режима binary) */}
         {mode === "binary" && (
           <div className="p-3 rounded border mb-3">
             <div className="row g-2 align-items-end mb-2">
               <div className="col-5 col-sm-4">
-                <label className="form-label small text-body-secondary">Если значение</label>
+                <label className="form-label small text-body-secondary">Знак</label>
                 <select
                   className="form-select form-select-sm"
                   value={op}
@@ -426,14 +440,14 @@ export function CreateTab({
                     syncMode("binary", nextOp, threshold, trueAction, falseAction);
                   }}
                 >
-                  <option value="gt">&gt; (больше)</option>
-                  <option value="gte">&gt;=</option>
-                  <option value="lt">&lt; (меньше)</option>
-                  <option value="lte">&lt;=</option>
+                  <option value="gt">&gt; больше</option>
+                  <option value="gte">&gt;= не меньше</option>
+                  <option value="lt">&lt; меньше</option>
+                  <option value="lte">&lt;= не больше</option>
                 </select>
               </div>
               <div className="col-7 col-sm-4">
-                <label className="form-label small text-body-secondary">Порог (число)</label>
+                <label className="form-label small text-body-secondary">Число</label>
                 <input
                   type="number"
                   step="any"
@@ -449,9 +463,7 @@ export function CreateTab({
             </div>
 
             <div className="mb-2">
-              <label className="form-label small text-body-secondary">
-                Тогда (если условие выполнено)
-              </label>
+              <label className="form-label small text-body-secondary">Если условие подошло</label>
               <input
                 type="text"
                 className="form-control form-control-sm"
@@ -460,14 +472,12 @@ export function CreateTab({
                   setTrueAction(e.target.value);
                   syncMode("binary", op, threshold, e.target.value, falseAction);
                 }}
-                placeholder="Выпей таблетку Х"
+                placeholder="Выпить таблетку 1"
               />
             </div>
 
             <div>
-              <label className="form-label small text-body-secondary">
-                Иначе (если не выполнено)
-              </label>
+              <label className="form-label small text-body-secondary">Во всех остальных случаях</label>
               <input
                 type="text"
                 className="form-control form-control-sm"
@@ -476,18 +486,17 @@ export function CreateTab({
                   setFalseAction(e.target.value);
                   syncMode("binary", op, threshold, trueAction, e.target.value);
                 }}
-                placeholder="Выпей таблетку У"
+                placeholder="Выпить таблетку 2"
               />
             </div>
           </div>
         )}
 
-        {/* 7. Кнопка создания */}
         <button type="submit" className="btn btn-success w-100" disabled={creatingReminder}>
           {creatingReminder
-            ? "Создание..."
+            ? "Сохраняем..."
             : mode === "schedule"
-            ? "Отправить график приёма"
+            ? "Отправить график"
             : "Создать напоминание"}
         </button>
       </div>

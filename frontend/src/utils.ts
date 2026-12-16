@@ -14,7 +14,8 @@ export function toDatetimeLocalValue(date: Date): string {
   }).formatToParts(date);
 
   const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}`;
+  const hour = map.hour === "24" ? "00" : map.hour;
+  return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
 }
 
 export function formatDateTime(iso: string | null | undefined): string {
@@ -53,11 +54,11 @@ export function defaultBranchesDraft(): BranchDraft[] {
       report_note: "Принято по расписанию",
     },
     {
-      branch_key: "dose_value",
-      label: "Указать значение / дозу",
-      min_value: "0",
-      max_value: "500",
-      user_reply: "Значение записано, спасибо.",
+      branch_key: "number_value",
+      label: "Указать число",
+      min_value: "",
+      max_value: "",
+      user_reply: "Число записано, спасибо.",
       report_note: "Указано числовое значение",
     },
     {

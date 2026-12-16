@@ -123,7 +123,6 @@ export function App() {
   const [theme, setTheme] = useState<BsTheme>(() => detectTheme());
   const [page, setPage] = useState<MenuPage>("tasks");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(initialTaskId);
-  // Изолированный режим отметки при открытии по ссылке задачи (без вкладок навигации)
   const [isDirectTaskEntry, setIsDirectTaskEntry] = useState<boolean>(Boolean(initialTaskId));
   const [userId, setUserId] = useState<number | null>(null);
 
@@ -139,15 +138,16 @@ export function App() {
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [inviteInfo, setInviteInfo] = useState<InviteLinkInfo | null>(null);
 
-  // Редактирование существующей задачи
+  // Изменение существующей задачи
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
 
-  // Страница создания / редактирования задачи
+  // Создание / изменение задачи
   const [selectedContactId, setSelectedContactId] = useState("");
   const [manualRecipient, setManualRecipient] = useState(false);
   const [recipientName, setRecipientName] = useState("");
   const [recipientTgId, setRecipientTgId] = useState("");
   const [title, setTitle] = useState("");
+  const [scheduleNote, setScheduleNote] = useState("");
   const [remindAtLocal, setRemindAtLocal] = useState(() => toDatetimeLocalValue(new Date()));
   const [deadlineLocal, setDeadlineLocal] = useState(() =>
     toDatetimeLocalValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
@@ -159,7 +159,7 @@ export function App() {
   const [branchesDraft, setBranchesDraft] = useState<BranchDraft[]>([]);
   const [creatingReminder, setCreatingReminder] = useState(false);
 
-  // Отправка выполнения на странице задания
+  // Отправка отметки
   const [submittingTask, setSubmittingTask] = useState(false);
 
   useEffect(() => {
@@ -228,7 +228,7 @@ export function App() {
         setOwnedReminders(owned);
         setIncomingReminders(incoming);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Ошибка загрузки данных");
+        setErrorMsg(err instanceof Error ? err.message : "Не удалось загрузить данные");
       } finally {
         if (showSpinner) {
           setLoading(false);
@@ -276,6 +276,7 @@ export function App() {
     setEditingReminderId(null);
     setManualRecipient(false);
     setTitle("");
+    setScheduleNote("");
     setBranchesDraft([]);
     setAllowManualNumber(false);
     setRepeatMode("once");
@@ -349,6 +350,7 @@ export function App() {
     setRecipientName(reminder.recipient_name || "");
     setRecipientTgId(String(reminder.recipient_telegram_id));
     setTitle(reminder.title);
+    setScheduleNote(typeof reminder.note === "string" ? reminder.note : "");
     setRemindAtLocal(
       toDatetimeLocalValue(reminder.remind_at ? new Date(reminder.remind_at) : new Date())
     );
@@ -357,13 +359,12 @@ export function App() {
     setRepeatMode(reminder.repeat_mode || "once");
 
     const rawUntil =
-      "repeat_until" in reminder && typeof reminder.repeat_until === "string"
+      typeof reminder.repeat_until === "string" && reminder.repeat_until
         ? reminder.repeat_until
         : null;
     setRepeatUntilDate(rawUntil ? toLocalDateInputValue(rawUntil) : "");
 
-    const rawKind =
-      "kind" in reminder && reminder.kind === "schedule" ? "schedule" : "reminder";
+    const rawKind = reminder.kind === "schedule" ? "schedule" : "reminder";
     setTaskKind(rawKind);
 
     setBranchesDraft(
@@ -385,9 +386,9 @@ export function App() {
     try {
       await cancelReminderRequest<Reminder>(reminderId);
       await refreshData(false);
-      setSuccessMsg("Задача остановлена.");
+      setSuccessMsg("Остановлено.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка остановки задачи");
+      setErrorMsg(err instanceof Error ? err.message : "Не удалось остановить");
     }
   };
 
@@ -402,9 +403,9 @@ export function App() {
         setActiveTaskId(null);
       }
       await refreshData(false);
-      setSuccessMsg("Задача удалена.");
+      setSuccessMsg("Удалено.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка удаления задачи");
+      setErrorMsg(err instanceof Error ? err.message : "Не удалось удалить");
     }
   };
 
@@ -418,9 +419,9 @@ export function App() {
         { method: "POST", idempotent: true }
       );
       setInviteInfo(info);
-      setSuccessMsg("Приглашение создано.");
+      setSuccessMsg("Ссылка создана.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка создания приглашения");
+      setErrorMsg(err instanceof Error ? err.message : "Не удалось создать ссылку");
     } finally {
       setCreatingInvite(false);
     }
@@ -442,11 +443,11 @@ export function App() {
       "";
 
     if (!resolvedName || !Number.isFinite(parsedTgId) || parsedTgId <= 0) {
-      setErrorMsg("Выберите контакт или укажите имя и корректный Telegram ID.");
+      setErrorMsg("Выберите контакт или укажите имя и Telegram ID.");
       return;
     }
     if (!title.trim()) {
-      setErrorMsg("Укажите название задачи или препарата.");
+      setErrorMsg("Укажите название.");
       return;
     }
 
@@ -458,16 +459,18 @@ export function App() {
     const deadlineDate = new Date(effectiveDeadlineLocal);
 
     if (Number.isNaN(remindDate.getTime()) || Number.isNaN(deadlineDate.getTime())) {
-      setErrorMsg("Некорректные дата и время.");
+      setErrorMsg("Проверьте дату и время.");
       return;
     }
     if (taskKind !== "schedule" && deadlineDate.getTime() < remindDate.getTime()) {
-      setErrorMsg("Дедлайн не может быть раньше времени напоминания.");
+      setErrorMsg("Время «Отметить до» не может быть раньше времени отправки.");
       return;
     }
 
     const repeatUntilIso =
       repeatMode === "daily" ? endOfLocalDayIso(repeatUntilDate) : null;
+    const resolvedNote =
+      taskKind === "schedule" ? scheduleNote.trim() || null : null;
 
     setCreatingReminder(true);
     try {
@@ -490,6 +493,7 @@ export function App() {
           recipient_name: resolvedName,
           title: title.trim(),
           kind: taskKind,
+          note: resolvedNote,
           remind_at: remindDate.toISOString(),
           deadline_at:
             deadlineDate.getTime() > remindDate.getTime()
@@ -504,17 +508,15 @@ export function App() {
           editingReminderId,
           updateBody
         );
-        setSuccessMsg("Изменения сохранены.");
+        setSuccessMsg("Сохранено.");
       } else {
-        const payload: CreateReminderPayload & {
-          kind?: TaskKind;
-          repeat_until?: string | null;
-        } = {
+        const payload: CreateReminderPayload = {
           owner_telegram_id: userId,
           recipient_telegram_id: parsedTgId,
           recipient_name: resolvedName,
           title: title.trim(),
           kind: taskKind,
+          note: resolvedNote,
           remind_at: remindDate.toISOString(),
           deadline_at:
             deadlineDate.getTime() > remindDate.getTime()
@@ -531,16 +533,14 @@ export function App() {
           body: JSON.stringify(payload),
           idempotent: true,
         });
-        setSuccessMsg(
-          taskKind === "schedule" ? "График приёма создан." : "Напоминание запланировано."
-        );
+        setSuccessMsg(taskKind === "schedule" ? "График отправлен." : "Напоминание создано.");
       }
 
       resetFormState();
       setPage("tasks");
       await refreshData(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка сохранения задачи");
+      setErrorMsg(err instanceof Error ? err.message : "Не удалось сохранить");
     } finally {
       setCreatingReminder(false);
     }
@@ -566,9 +566,9 @@ export function App() {
         idempotent: true,
       });
       await refreshData(false);
-      setSuccessMsg("Задание отмечено, создателю отправлено уведомление.");
+      setSuccessMsg("Отмечено.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка отметки задания");
+      setErrorMsg(err instanceof Error ? err.message : "Не удалось отметить");
     } finally {
       setSubmittingTask(false);
     }
@@ -594,9 +594,9 @@ export function App() {
         idempotent: true,
       });
       await refreshData(false);
-      setSuccessMsg("Значение и подтверждение отправлены создателю.");
+      setSuccessMsg("Отмечено.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Ошибка отправки значения");
+      setErrorMsg(err instanceof Error ? err.message : "Не удалось сохранить");
     } finally {
       setSubmittingTask(false);
     }
@@ -627,7 +627,7 @@ export function App() {
                 className={`btn flex-fill ${isCreateActive ? "btn-success" : "btn-outline-success"}`}
                 onClick={() => openPage("create")}
               >
-                {editingReminderId ? "Редактирование" : "Создать"}
+                {editingReminderId ? "Изменение" : "Создать"}
               </button>
               <button
                 type="button"
@@ -694,6 +694,7 @@ export function App() {
           recipientName={recipientName}
           recipientTgId={recipientTgId}
           title={title}
+          scheduleNote={scheduleNote}
           remindAtLocal={remindAtLocal}
           deadlineLocal={deadlineLocal}
           allowManualNumber={allowManualNumber}
@@ -706,6 +707,7 @@ export function App() {
           onChangeRecipientName={handleChangeRecipientName}
           onChangeRecipientTgId={handleChangeRecipientTgId}
           onChangeTitle={setTitle}
+          onChangeScheduleNote={setScheduleNote}
           onChangeRemindAtLocal={setRemindAtLocal}
           onChangeDeadlineLocal={setDeadlineLocal}
           onChangeAllowManualNumber={setAllowManualNumber}
