@@ -11,6 +11,10 @@ interface ContactsSectionProps {
   onSelectContact: (contactId: string) => void;
 }
 
+const COPY_RESET_MS = 2000;
+const SHARE_INVITE_TEXT = "Приглашение в PillScheduler:";
+const TELEGRAM_SHARE_BASE_URL = "https://t.me/share/url";
+
 function copyTextFallback(text: string): boolean {
   const textarea = document.createElement("textarea");
   textarea.value = text;
@@ -71,7 +75,7 @@ export function ContactsSection({
     setCopyFailed(false);
     setCopied(true);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    timerRef.current = window.setTimeout(() => setCopied(false), COPY_RESET_MS);
   };
 
   const handleCopy = async () => {
@@ -101,10 +105,9 @@ export function ContactsSection({
 
   const handleShare = () => {
     if (!inviteInfo?.invite_url) return;
-    const shareText = "Приглашение в PillScheduler:";
-    const url = `https://t.me/share/url?url=${encodeURIComponent(
+    const url = `${TELEGRAM_SHARE_BASE_URL}?url=${encodeURIComponent(
       inviteInfo.invite_url
-    )}&text=${encodeURIComponent(shareText)}`;
+    )}&text=${encodeURIComponent(SHARE_INVITE_TEXT)}`;
     openTelegramTarget(url);
   };
 
@@ -178,8 +181,8 @@ export function ContactsSection({
                   key={c.id}
                   type="button"
                   onClick={() => onSelectContact(c.id)}
-                  className={`btn btn-light text-start d-flex justify-content-between align-items-center px-3 py-2 border ${
-                    isSelected ? "border-success border-2" : ""
+                  className={`btn text-start d-flex justify-content-between align-items-center px-3 py-2 border bg-body-tertiary text-body ${
+                    isSelected ? "border-success border-2" : "border-secondary-subtle"
                   }`}
                 >
                   <div>
