@@ -9,6 +9,7 @@ import { ContactsSection } from "./components/ContactsSection";
 import { CreateTab, type TaskKind } from "./components/CreateTab";
 import { MyTasksTab } from "./components/MyTasksTab";
 import { TaskDetailPage } from "./components/TaskDetailPage";
+import { DEFAULT_REPEAT_MODE } from "./config/defaults";
 import type {
   BranchDraft,
   Contact,
@@ -153,7 +154,7 @@ export function App() {
     toDatetimeLocalValue(new Date(Date.now() + 2 * 60 * 60 * 1000))
   );
   const [allowManualNumber, setAllowManualNumber] = useState(false);
-  const [repeatMode, setRepeatMode] = useState<RepeatMode>("once");
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>(DEFAULT_REPEAT_MODE);
   const [repeatUntilDate, setRepeatUntilDate] = useState("");
   const [taskKind, setTaskKind] = useState<TaskKind>("reminder");
   const [branchesDraft, setBranchesDraft] = useState<BranchDraft[]>([]);
@@ -279,7 +280,7 @@ export function App() {
     setScheduleNote("");
     setBranchesDraft([]);
     setAllowManualNumber(false);
-    setRepeatMode("once");
+    setRepeatMode(DEFAULT_REPEAT_MODE);
     setRepeatUntilDate("");
     setTaskKind("reminder");
     if (contacts.length > 0) {
@@ -356,7 +357,7 @@ export function App() {
     );
     setDeadlineLocal(toDatetimeLocalValue(new Date(reminder.deadline_at)));
     setAllowManualNumber(Boolean(reminder.allow_manual_number));
-    setRepeatMode(reminder.repeat_mode || "once");
+    setRepeatMode(reminder.repeat_mode || DEFAULT_REPEAT_MODE);
 
     const rawUntil =
       typeof reminder.repeat_until === "string" && reminder.repeat_until

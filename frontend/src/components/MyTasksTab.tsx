@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { DEFAULT_PAGE_SIZE } from "../config/defaults";
 import type { Reminder } from "../types";
 import { formatDate, formatDateTime } from "../utils";
 
@@ -28,8 +29,6 @@ type OwnedFilterStatus =
 
 type KindFilter = "all" | "reminder" | "schedule";
 type RepeatFilter = "all" | "once" | "daily";
-
-const DEFAULT_PAGE_SIZE = 5;
 
 function isScheduleItem(r: Reminder): boolean {
   return r.kind === "schedule";

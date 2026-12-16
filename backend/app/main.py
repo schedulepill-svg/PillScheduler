@@ -12,15 +12,26 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import models as _models  # noqa: F401
+from app.config import (
+    API_ROUTE_PREFIX,
+    API_TITLE,
+    BOT_POLLING_TASK_NAME,
+    DEFAULT_DEV_ORIGIN,
+    DEFAULT_PAGES_ORIGIN,
+    DEFAULT_TIMEZONE,
+    DEFAULT_WEBAPP_URL,
+    DROP_PENDING_UPDATES_ON_POLLING,
+    HEALTH_ENDPOINT_PATH,
+    HEALTH_OK_RESPONSE,
+    HTML_CACHE_CONTROL,
+    RUN_BOT_IN_API_DEFAULT,
+    STATIC_ASSET_CACHE_CONTROL,
+    TRUTHY_ENV_VALUES,
+)
 from app.db import Base, engine
 from app.routers.contacts import router as contacts_router
 from app.routers.cron import router as cron_router
 from app.routers.reminders import router as reminders_router
-
-DEFAULT_WEBAPP_ORIGIN = "https://pillscheduler.onrender.com"
-DEFAULT_PAGES_ORIGIN = "https://schedulepill-svg.github.io"
-DEFAULT_DEV_ORIGIN = "http://localhost:5173"
-DEFAULT_TIMEZONE = "Asia/Almaty"
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +64,7 @@ async def _run_bot_polling(bot_token: str) -> None:
     dp = Dispatcher()
     dp.include_router(contacts_bot_router)
     try:
-        await bot.delete_webhook(drop_pending_updates=False)
+        await bot.delete_webhook(drop_pending_updates=DROP_PENDING_UPDATES_ON_POLLING)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     except asyncio.CancelledError:
         raise
@@ -71,10 +82,12 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     await _ensure_schema_columns()
 
     bot_task: asyncio.Task[None] | None = None
-    run_bot_flag = os.getenv("RUN_BOT_IN_API", "true").strip().lower() in ("1", "true", "yes", "on")
+    run_bot_flag = (
+        os.getenv("RUN_BOT_IN_API", RUN_BOT_IN_API_DEFAULT).strip().lower() in TRUTHY_ENV_VALUES
+    )
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if run_bot_flag and bot_token:
-        bot_task = asyncio.create_task(_run_bot_polling(bot_token), name="pillscheduler-bot-polling")
+        bot_task = asyncio.create_task(_run_bot_polling(bot_token), name=BOT_POLLING_TASK_NAME)
         logger.info("Started embedded bot polling task")
     elif run_bot_flag and not bot_token:
         logger.warning("BOT_TOKEN is not set; bot polling is not started")
@@ -101,7 +114,7 @@ def _get_allowed_origins() -> list[str]:
             if cleaned and cleaned not in origins:
                 origins.append(cleaned)
 
-    for fallback in (DEFAULT_WEBAPP_ORIGIN, DEFAULT_PAGES_ORIGIN, DEFAULT_DEV_ORIGIN):
+    for fallback in (DEFAULT_WEBAPP_URL, DEFAULT_PAGES_ORIGIN, DEFAULT_DEV_ORIGIN):
         if fallback not in origins:
             origins.append(fallback)
 
@@ -122,27 +135,27 @@ def _mount_frontend(app: FastAPI) -> None:
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_spa(full_path: str) -> Response:
         normalized = full_path.lstrip("/")
-        if normalized == "api" or normalized.startswith("api/"):
+        if normalized == API_ROUTE_PREFIX or normalized.startswith(f"{API_ROUTE_PREFIX}/"):
             raise HTTPException(status_code=404, detail="Not Found")
 
         if normalized:
             candidate = (docs_root / normalized).resolve()
             if candidate.is_file() and candidate.is_relative_to(docs_root):
                 cache_control = (
-                    "no-cache"
+                    HTML_CACHE_CONTROL
                     if candidate == index_file
-                    else "public, max-age=31536000, immutable"
+                    else STATIC_ASSET_CACHE_CONTROL
                 )
                 return FileResponse(candidate, headers={"Cache-Control": cache_control})
 
         if not index_file.is_file():
             raise HTTPException(status_code=404, detail="Frontend bundle not found")
 
-        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+        return FileResponse(index_file, headers={"Cache-Control": HTML_CACHE_CONTROL})
 
 
 def create_app() -> FastAPI:
-    application = FastAPI(title="PillScheduler API", lifespan=lifespan)
+    application = FastAPI(title=API_TITLE, lifespan=lifespan)
 
     application.add_middleware(
         CORSMiddleware,
@@ -152,9 +165,9 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    @application.get("/health", tags=["health"])
+    @application.get(HEALTH_ENDPOINT_PATH, tags=["health"])
     async def health_check() -> dict[str, str]:
-        return {"status": "ok"}
+        return dict(HEALTH_OK_RESPONSE)
 
     application.include_router(cron_router)
     application.include_router(contacts_router)

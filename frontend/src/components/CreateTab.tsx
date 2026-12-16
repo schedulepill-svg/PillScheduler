@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
+import type { CompareOp } from "../config/compare-ops";
+import { DEFAULT_REPEAT_MODE, DEFAULT_THRESHOLD } from "../config/defaults";
+import type { ScenarioMode } from "../config/scenario-modes";
 import type { BranchDraft, Contact, InviteLinkInfo, ReminderKind, RepeatMode } from "../types";
 
 export type TaskKind = ReminderKind;
-type ScenarioMode = "simple" | "binary" | "schedule";
-type CompareOp = "gt" | "gte" | "lt" | "lte";
 
 interface CreateTabProps {
   contacts: Contact[];
@@ -169,10 +170,10 @@ export function CreateTab({
     () => !selectedContactId && contacts.length > 0
   );
   const [internalNote, setInternalNote] = useState<string>("");
-  const [internalRepeat, setInternalRepeat] = useState<RepeatMode>("once");
+  const [internalRepeat, setInternalRepeat] = useState<RepeatMode>(DEFAULT_REPEAT_MODE);
   const [internalRepeatUntil, setInternalRepeatUntil] = useState<string>("");
   const [op, setOp] = useState<CompareOp>("gt");
-  const [threshold, setThreshold] = useState("90");
+  const [threshold, setThreshold] = useState(DEFAULT_THRESHOLD);
   const [trueAction, setTrueAction] = useState("Выпить таблетку 1");
   const [falseAction, setFalseAction] = useState("Выпить таблетку 2");
 
@@ -457,7 +458,7 @@ export function CreateTab({
                     setThreshold(e.target.value);
                     syncMode("binary", op, e.target.value, trueAction, falseAction);
                   }}
-                  placeholder="90"
+                  placeholder={DEFAULT_THRESHOLD}
                 />
               </div>
             </div>

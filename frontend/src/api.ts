@@ -1,6 +1,9 @@
+import {
+  API_REQUEST_TIMEOUT_MS,
+  API_RETRY_DELAY_MS,
+  DEFAULT_API_BASE_URL,
+} from "./config/api";
 import { API_URL } from "./types";
-
-const DEFAULT_API_BASE_URL = "https://pillscheduler.onrender.com";
 
 export interface TelegramWebAppInstance {
   ready: () => void;
@@ -62,7 +65,7 @@ export async function apiRequest<T>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const {
-    timeoutMs = 15000,
+    timeoutMs = API_REQUEST_TIMEOUT_MS,
     idempotent = false,
     retries,
     headers: rawHeaders,
@@ -119,7 +122,7 @@ export async function apiRequest<T>(
         const isTransientGateway =
           res.status === 502 || res.status === 503 || res.status === 504;
         if (isTransientGateway && attempt < canRetry) {
-          await sleep(400 * (attempt + 1));
+          await sleep(API_RETRY_DELAY_MS * (attempt + 1));
           continue;
         }
 
@@ -153,7 +156,7 @@ export async function apiRequest<T>(
 
       if (timedOut) {
         if (attempt < canRetry) {
-          await sleep(400 * (attempt + 1));
+          await sleep(API_RETRY_DELAY_MS * (attempt + 1));
           continue;
         }
         throw new Error(
@@ -163,7 +166,7 @@ export async function apiRequest<T>(
 
       const isNetworkError = err instanceof TypeError;
       if (isNetworkError && attempt < canRetry) {
-        await sleep(400 * (attempt + 1));
+        await sleep(API_RETRY_DELAY_MS * (attempt + 1));
         continue;
       }
 

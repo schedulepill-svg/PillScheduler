@@ -1,61 +1,31 @@
-from datetime import datetime, time, timezone
-import os
-from typing import Any
+from datetime import datetime
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.config import DEFAULT_BRANCH_USER_REPLY
 from app.db import get_db
 from app.models import ReminderBranchModel, ReminderModel
 from app.schemas import AnswerPayload, ReminderCreate, ReminderOut, ReminderUpdate
 from app.security import normalize_dt, utcnow, verify_telegram_user
-from app.services.telegram import send_telegram_message
+from app.services.telegram import (
+    notify_owner_delivery_failed,
+    send_reminder_prompt,
+    send_telegram_message,
+)
+from app.utils.dates import end_of_local_day_utc
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
-
-DEFAULT_WEBAPP_URL = "https://pillscheduler.onrender.com"
-DEFAULT_TIMEZONE = "Asia/Almaty"
-
-
-def _resolve_local_timezone() -> ZoneInfo:
-    raw_tz = (os.getenv("LOCAL_TIMEZONE") or os.getenv("APP_TIMEZONE") or DEFAULT_TIMEZONE).strip()
-    try:
-        return ZoneInfo(raw_tz)
-    except ZoneInfoNotFoundError:
-        return ZoneInfo(DEFAULT_TIMEZONE)
-
-
-def _format_local_datetime(dt: datetime) -> str:
-    aware_utc = normalize_dt(dt).astimezone(timezone.utc)
-    local_dt = aware_utc.astimezone(_resolve_local_timezone())
-    return local_dt.strftime("%d.%m.%Y %H:%M")
-
-
-def _format_local_date(dt: datetime) -> str:
-    aware_utc = normalize_dt(dt).astimezone(timezone.utc)
-    local_dt = aware_utc.astimezone(_resolve_local_timezone())
-    return local_dt.strftime("%d.%m.%Y")
-
-
-def _normalize_repeat_until_end_of_day(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    tz = _resolve_local_timezone()
-    local_dt = normalize_dt(dt).astimezone(timezone.utc).astimezone(tz)
-    end_of_day_local = datetime.combine(local_dt.date(), time.max, tzinfo=tz)
-    return end_of_day_local.astimezone(timezone.utc)
 
 
 def _is_within_repeat_period(reminder: ReminderModel, check_dt: datetime) -> bool:
     repeat_until = getattr(reminder, "repeat_until", None)
     if repeat_until is None:
         return True
-    return normalize_dt(check_dt) <= _normalize_repeat_until_end_of_day(repeat_until)  # type: ignore[arg-type]
+    return normalize_dt(check_dt) <= end_of_local_day_utc(repeat_until)
 
 
 async def _mark_expired_if_needed(db: AsyncSession, reminders: list[ReminderModel]) -> None:
@@ -67,106 +37,6 @@ async def _mark_expired_if_needed(db: AsyncSession, reminders: list[ReminderMode
             changed = True
     if changed:
         await db.commit()
-
-
-def _resolve_webapp_url() -> str:
-    raw = (os.getenv("WEBAPP_URL") or DEFAULT_WEBAPP_URL).strip()
-    return raw.rstrip("/")
-
-
-def _is_no_permission_error(err_desc: str | None) -> bool:
-    if not err_desc:
-        return False
-    lowered = err_desc.lower()
-    return (
-        "initiate conversation" in lowered
-        or "blocked by the user" in lowered
-        or "bot was blocked" in lowered
-        or "chat not found" in lowered
-        or "user is deactivated" in lowered
-    )
-
-
-async def _send_reminder_prompt_with_reason(
-    reminder: ReminderModel,
-) -> tuple[bool, str | None]:
-    bot_token = os.getenv("BOT_TOKEN", "").strip()
-    if not bot_token:
-        return False, "BOT_TOKEN is not configured"
-
-    kind = getattr(reminder, "kind", "reminder")
-    repeat_mode = getattr(reminder, "repeat_mode", "once")
-    repeat_until = getattr(reminder, "repeat_until", None)
-
-    period_line = ""
-    if repeat_until is not None:
-        period_line = f"\nПовторять до {_format_local_date(repeat_until)} включительно"
-
-    if kind == "schedule":
-        freq_text = "ежедневно" if repeat_mode == "daily" else "разово"
-        text = (
-            f"График приёма ({freq_text}): {reminder.title}\n"
-            f"Время: {_format_local_datetime(reminder.remind_at or reminder.deadline_at)}"
-            f"{period_line}\n"
-            f"Подтверждение действия не требуется — только просмотр."
-        )
-        payload: dict[str, Any] = {
-            "chat_id": reminder.recipient_telegram_id,
-            "text": text,
-        }
-    else:
-        webapp_url = _resolve_webapp_url()
-        sep = "&" if "?" in webapp_url else "?"
-        target_url = f"{webapp_url}{sep}reminder_id={reminder.id}"
-
-        reply_markup: dict[str, Any] = {
-            "inline_keyboard": [
-                [{"text": "Открыть", "web_app": {"url": target_url}}]
-            ]
-        }
-        deadline_str = _format_local_datetime(reminder.deadline_at)
-        text = (
-            f"Напоминание: {reminder.title}\n"
-            f"Отметьте выполнение до {deadline_str}{period_line}"
-        )
-        payload = {
-            "chat_id": reminder.recipient_telegram_id,
-            "text": text,
-            "reply_markup": reply_markup,
-        }
-
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code == 200:
-                return True, None
-            try:
-                err_desc = resp.json().get("description", f"HTTP {resp.status_code}")
-            except Exception:
-                err_desc = f"HTTP {resp.status_code}"
-            return False, str(err_desc)
-    except httpx.HTTPError as exc:
-        return False, str(exc)
-
-
-async def _notify_owner_about_failed_prompt(
-    reminder: ReminderModel, err_desc: str | None
-) -> None:
-    if _is_no_permission_error(err_desc):
-        reason = (
-            "у получателя нет открытого диалога с ботом (/start) "
-            "или бот заблокирован/не найден"
-        )
-    else:
-        reason = f"ошибка доставки Telegram ({err_desc or 'неизвестная ошибка'})"
-
-    msg = (
-        f"⚠️ Не удалось отправить «{reminder.title}» "
-        f"получателю {reminder.recipient_name} (ID: {reminder.recipient_telegram_id}).\n"
-        f"Причина: {reason}."
-    )
-    await send_telegram_message(reminder.owner_telegram_id, msg)
 
 
 def _has_numeric_conditions(reminder: ReminderModel) -> bool:
@@ -287,7 +157,11 @@ async def create_reminder(
 
     raw_repeat = getattr(payload, "repeat_mode", "once")
     repeat_mode = raw_repeat if raw_repeat in ("once", "daily") else "once"
-    repeat_until_dt = _normalize_repeat_until_end_of_day(getattr(payload, "repeat_until", None))
+    repeat_until_dt = (
+        end_of_local_day_utc(payload.repeat_until)
+        if getattr(payload, "repeat_until", None) is not None
+        else None
+    )
 
     reminder_id = uuid4()
     reminder = ReminderModel(
@@ -325,7 +199,7 @@ async def create_reminder(
             label=b.label.strip(),
             min_value=b.min_value,
             max_value=b.max_value,
-            user_reply=b.user_reply.strip() or "Ответ принят.",
+            user_reply=b.user_reply.strip() or DEFAULT_BRANCH_USER_REPLY,
             report_note=b.report_note.strip() or b.label.strip(),
         )
         db.add(branch)
@@ -335,11 +209,11 @@ async def create_reminder(
     assert created is not None
 
     if remind_at_dt <= now and _is_within_repeat_period(created, now):
-        sent, err_desc = await _send_reminder_prompt_with_reason(created)
+        sent, err_desc = await send_reminder_prompt(created)
         if sent:
             created.notified_at = utcnow()
         else:
-            await _notify_owner_about_failed_prompt(created, err_desc)
+            await notify_owner_delivery_failed(created, err_desc)
             created.notified_at = utcnow()
         await db.commit()
         created = await _load_reminder_with_branches(db, reminder_id)
@@ -404,7 +278,9 @@ async def update_reminder(
             setattr(
                 reminder,
                 "repeat_until",
-                _normalize_repeat_until_end_of_day(payload.repeat_until),
+                end_of_local_day_utc(payload.repeat_until)
+                if payload.repeat_until is not None
+                else None,
             )
 
     if new_kind == "schedule":
@@ -421,7 +297,7 @@ async def update_reminder(
                     label=b.label.strip(),
                     min_value=b.min_value,
                     max_value=b.max_value,
-                    user_reply=b.user_reply.strip() or "Ответ принят.",
+                    user_reply=b.user_reply.strip() or DEFAULT_BRANCH_USER_REPLY,
                     report_note=b.report_note.strip() or b.label.strip(),
                 )
             )

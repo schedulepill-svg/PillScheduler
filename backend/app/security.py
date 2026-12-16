@@ -8,8 +8,17 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Header, HTTPException
 
-DEFAULT_MAX_AGE_SECONDS = 86400
-DEFAULT_TIMEZONE = "Asia/Almaty"
+from app.config import (
+    AUTH_DATE_FUTURE_SKEW_SECONDS,
+    DEFAULT_MAX_AGE_SECONDS,
+    DEFAULT_TIMEZONE,
+    INIT_DATA_AUTH_DATE_KEY,
+    INIT_DATA_HASH_KEY,
+    INIT_DATA_USER_ID_KEY,
+    INIT_DATA_USER_KEY,
+    STRICT_INIT_DATA_FLAG,
+    WEBAPP_DATA_HMAC_KEY,
+)
 
 
 def utcnow() -> datetime:
@@ -34,15 +43,19 @@ def to_local_dt(dt: datetime) -> datetime:
     return normalize_dt(dt).astimezone(get_local_timezone())
 
 
-def _max_age_seconds() -> int:
-    raw = os.getenv("INIT_DATA_MAX_AGE_SECONDS", "").strip()
+def _parse_positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
     if not raw:
-        return DEFAULT_MAX_AGE_SECONDS
+        return default
     try:
         value = int(raw)
-        return value if value > 0 else DEFAULT_MAX_AGE_SECONDS
+        return value if value > 0 else default
     except ValueError:
-        return DEFAULT_MAX_AGE_SECONDS
+        return default
+
+
+def _max_age_seconds() -> int:
+    return _parse_positive_int_env("INIT_DATA_MAX_AGE_SECONDS", DEFAULT_MAX_AGE_SECONDS)
 
 
 def _verify_init_data(init_data: str, bot_token: str) -> int | None:
@@ -55,7 +68,7 @@ def _verify_init_data(init_data: str, bot_token: str) -> int | None:
     data_map: dict[str, str] = {}
 
     for k, v in pairs:
-        if k == "hash":
+        if k == INIT_DATA_HASH_KEY:
             received_hash = v
         else:
             filtered_pairs.append((k, v))
@@ -65,7 +78,7 @@ def _verify_init_data(init_data: str, bot_token: str) -> int | None:
         return None
 
     data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(filtered_pairs))
-    secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+    secret_key = hmac.new(WEBAPP_DATA_HMAC_KEY, bot_token.encode("utf-8"), hashlib.sha256).digest()
     computed_hash = hmac.new(
         secret_key, data_check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
@@ -73,25 +86,25 @@ def _verify_init_data(init_data: str, bot_token: str) -> int | None:
     if not hmac.compare_digest(computed_hash, received_hash):
         return None
 
-    raw_auth_date = data_map.get("auth_date")
+    raw_auth_date = data_map.get(INIT_DATA_AUTH_DATE_KEY)
     if raw_auth_date:
         try:
             auth_ts = int(raw_auth_date)
             now_ts = int(utcnow().timestamp())
-            if auth_ts > now_ts + 60:
+            if auth_ts > now_ts + AUTH_DATE_FUTURE_SKEW_SECONDS:
                 return None
             if now_ts - auth_ts > _max_age_seconds():
                 return None
         except ValueError:
             return None
 
-    raw_user = data_map.get("user")
+    raw_user = data_map.get(INIT_DATA_USER_KEY)
     if not raw_user:
         return None
 
     try:
         user_obj = json.loads(raw_user)
-        uid = user_obj.get("id")
+        uid = user_obj.get(INIT_DATA_USER_ID_KEY)
         return int(uid) if uid is not None else None
     except (ValueError, TypeError, json.JSONDecodeError):
         return None
@@ -101,7 +114,7 @@ async def verify_telegram_user(
     x_telegram_init_data: str | None = Header(default=None),
     x_bot_token: str | None = Header(default=None),
 ) -> int | None:
-    strict = os.getenv("STRICT_INIT_DATA", "").strip() == "1"
+    strict = os.getenv("STRICT_INIT_DATA", "").strip() == STRICT_INIT_DATA_FLAG
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     cleaned_init_data = (x_telegram_init_data or "").strip()
 

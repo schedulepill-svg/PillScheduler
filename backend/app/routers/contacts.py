@@ -1,12 +1,20 @@
-from datetime import timedelta
 import logging
 import os
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import (
+    DEFAULT_CONTACT_NAME,
+    INVITE_DEEP_LINK_TEMPLATE,
+    INVITE_TOKEN_PREFIX,
+    INVITE_TTL,
+    SAVE_CONTACT_CALLBACK_PREFIX,
+    TELEGRAM_CALLBACK_DATA_MAX_BYTES,
+)
 from app.db import get_db
 from app.models import ContactInviteModel, ContactModel
 from app.schemas import ContactOut, InviteAcceptPayload, InviteCreateOut, InviteSaveContactPayload
@@ -15,6 +23,11 @@ from app.services.telegram import send_telegram_message_with_reason
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"])
 logger = logging.getLogger(__name__)
+
+
+def _ensure_actor_matches(tg_user_id: int | None, expected_telegram_id: int) -> None:
+    if tg_user_id is not None and tg_user_id != expected_telegram_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
 
 
 def _get_bot_credentials() -> tuple[str, str]:
@@ -29,14 +42,28 @@ def _get_bot_credentials() -> tuple[str, str]:
     return bot_token, bot_username
 
 
+async def _send_owner_invite_message(
+    owner_telegram_id: int,
+    text: str,
+    reply_markup: dict[str, Any],
+    error_detail: str,
+) -> None:
+    sent, _err = await send_telegram_message_with_reason(
+        chat_id=owner_telegram_id,
+        text=text,
+        reply_markup=reply_markup,
+    )
+    if not sent:
+        raise HTTPException(status_code=502, detail=error_detail)
+
+
 @router.get("", response_model=list[ContactOut])
 async def list_contacts(
     owner_telegram_id: int = Query(...),
     tg_user_id: int | None = Depends(verify_telegram_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ContactModel]:
-    if tg_user_id is not None and tg_user_id != owner_telegram_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    _ensure_actor_matches(tg_user_id, owner_telegram_id)
     stmt = (
         select(ContactModel)
         .where(ContactModel.owner_telegram_id == owner_telegram_id)
@@ -52,15 +79,17 @@ async def create_contact_invite(
     tg_user_id: int | None = Depends(verify_telegram_user),
     db: AsyncSession = Depends(get_db),
 ) -> InviteCreateOut:
-    if tg_user_id is not None and tg_user_id != owner_telegram_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
-
+    _ensure_actor_matches(tg_user_id, owner_telegram_id)
     _bot_token, bot_username = _get_bot_credentials()
 
     now = utcnow()
-    expires_at = now + timedelta(days=7)
+    expires_at = now + INVITE_TTL
     token = uuid4().hex
-    invite_url = f"https://t.me/{bot_username}?start=invite_{token}"
+    invite_url = INVITE_DEEP_LINK_TEMPLATE.format(
+        bot_username=bot_username,
+        prefix=INVITE_TOKEN_PREFIX,
+        token=token,
+    )
 
     invite = ContactInviteModel(
         token=token,
@@ -82,17 +111,12 @@ async def create_contact_invite(
             [{"text": "Открыть чат с ботом", "url": invite_url}]
         ]
     }
-
-    sent, _err = await send_telegram_message_with_reason(
-        chat_id=owner_telegram_id,
+    await _send_owner_invite_message(
+        owner_telegram_id=owner_telegram_id,
         text=message_text,
         reply_markup=reply_markup,
+        error_detail="Failed to send invite link message to owner",
     )
-    if not sent:
-        raise HTTPException(
-            status_code=502,
-            detail="Failed to send invite link message to owner",
-        )
 
     return InviteCreateOut(
         token=token,
@@ -107,12 +131,11 @@ async def accept_contact_invite(
     tg_user_id: int | None = Depends(verify_telegram_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
-    if tg_user_id is not None and tg_user_id != payload.respondent_telegram_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    _ensure_actor_matches(tg_user_id, payload.respondent_telegram_id)
 
     clean_token = payload.token.strip()
-    if clean_token.startswith("invite_"):
-        clean_token = clean_token[len("invite_") :]
+    if clean_token.startswith(INVITE_TOKEN_PREFIX):
+        clean_token = clean_token[len(INVITE_TOKEN_PREFIX) :]
 
     stmt = (
         select(ContactInviteModel)
@@ -135,9 +158,11 @@ async def accept_contact_invite(
 
     _get_bot_credentials()
 
-    clean_name = payload.respondent_name.strip() or "Без имени"
-    callback_data = f"save_c:{invite.owner_telegram_id}:{payload.respondent_telegram_id}"
-    if len(callback_data.encode("utf-8")) > 64:
+    clean_name = payload.respondent_name.strip() or DEFAULT_CONTACT_NAME
+    callback_data = (
+        f"{SAVE_CONTACT_CALLBACK_PREFIX}{invite.owner_telegram_id}:{payload.respondent_telegram_id}"
+    )
+    if len(callback_data.encode("utf-8")) > TELEGRAM_CALLBACK_DATA_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Callback data exceeds Telegram limit")
 
     text = (
@@ -150,17 +175,12 @@ async def accept_contact_invite(
             [{"text": "Сохранить в контакты", "callback_data": callback_data}]
         ]
     }
-
-    sent, _err = await send_telegram_message_with_reason(
-        chat_id=invite.owner_telegram_id,
+    await _send_owner_invite_message(
+        owner_telegram_id=invite.owner_telegram_id,
         text=text,
         reply_markup=reply_markup,
+        error_detail="Failed to send Telegram message to owner",
     )
-    if not sent:
-        raise HTTPException(
-            status_code=502,
-            detail="Failed to send Telegram message to owner",
-        )
 
     invite.used_at = now
     await db.commit()
@@ -174,13 +194,12 @@ async def save_contact_from_invite(
     tg_user_id: int | None = Depends(verify_telegram_user),
     db: AsyncSession = Depends(get_db),
 ) -> ContactModel:
-    if tg_user_id is not None and tg_user_id != payload.owner_telegram_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    _ensure_actor_matches(tg_user_id, payload.owner_telegram_id)
 
     if payload.owner_telegram_id == payload.recipient_telegram_id:
         raise HTTPException(status_code=400, detail="Cannot save self as contact")
 
-    clean_name = payload.display_name.strip() or "Без имени"
+    clean_name = payload.display_name.strip() or DEFAULT_CONTACT_NAME
     stmt = select(ContactModel).where(
         ContactModel.owner_telegram_id == payload.owner_telegram_id,
         ContactModel.recipient_telegram_id == payload.recipient_telegram_id,

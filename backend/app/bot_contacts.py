@@ -10,13 +10,28 @@ from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 import httpx
 
+from app.config import (
+    ACCEPT_INVITE_CALLBACK_PREFIX,
+    BOT_API_MAX_RETRIES,
+    BOT_API_RETRY_STATUS_CODES,
+    BOT_API_TIMEOUT_SECONDS,
+    BOT_NETWORK_ERROR_MESSAGE,
+    BOT_READY_MESSAGE,
+    DEFAULT_API_BASE_URL,
+    INVITE_ACCEPT_API_PATH,
+    INVITE_SAVE_API_PATH,
+    INVITE_TOKEN_PREFIX,
+    SAVE_CONTACT_CALLBACK_PREFIX,
+    TELEGRAM_CALLBACK_DATA_MAX_BYTES,
+)
+
 router = Router()
 logger = logging.getLogger(__name__)
 
 API_BASE_URL = (
     os.getenv("PILLSCHEDULER_API_URL")
     or os.getenv("API_BASE_URL")
-    or "https://pillscheduler.onrender.com"
+    or DEFAULT_API_BASE_URL
 ).strip().rstrip("/")
 
 
@@ -49,23 +64,43 @@ async def _post_api_with_retry(path: str, payload: dict[str, object]) -> httpx.R
         headers["X-Bot-Token"] = bot_token
 
     url = f"{API_BASE_URL}{path}"
-    async with httpx.AsyncClient(timeout=12.0) as client:
-        for attempt in range(2):
+    async with httpx.AsyncClient(timeout=BOT_API_TIMEOUT_SECONDS) as client:
+        for attempt in range(BOT_API_MAX_RETRIES + 1):
             try:
                 resp = await client.post(url, json=payload, headers=headers)
-                if resp.status_code in (502, 503, 504) and attempt == 0:
+                if (
+                    resp.status_code in BOT_API_RETRY_STATUS_CODES
+                    and attempt < BOT_API_MAX_RETRIES
+                ):
                     continue
                 return resp
             except httpx.HTTPError:
-                if attempt == 0:
+                if attempt < BOT_API_MAX_RETRIES:
                     continue
                 raise
     raise httpx.HTTPError("Request failed")
 
 
+async def _call_api_or_notify_network_error(
+    callback: CallbackQuery,
+    path: str,
+    payload: dict[str, object],
+    alert_network_error: str,
+    log_context: str,
+) -> httpx.Response | None:
+    try:
+        return await _post_api_with_retry(path, payload)
+    except httpx.HTTPError as exc:
+        logger.warning("%s: %s", log_context, type(exc).__name__)
+        await callback.answer(alert_network_error, show_alert=True)
+        if callback.message:
+            await callback.message.answer(BOT_NETWORK_ERROR_MESSAGE)
+        return None
+
+
 @router.message(CommandStart(deep_link=False))
 async def start_plain(message: Message) -> None:
-    await message.answer("PillScheduler готов к работе.")
+    await message.answer(BOT_READY_MESSAGE)
 
 
 @router.message(CommandStart(deep_link=True))
@@ -74,17 +109,17 @@ async def start_with_invite(message: Message) -> None:
         return
     parts = message.text.split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
-    if not payload.startswith("invite_"):
-        await message.answer("PillScheduler готов к работе.")
+    if not payload.startswith(INVITE_TOKEN_PREFIX):
+        await message.answer(BOT_READY_MESSAGE)
         return
 
-    token = payload[len("invite_") :].strip()
+    token = payload[len(INVITE_TOKEN_PREFIX) :].strip()
     if not token:
         await message.answer("Некорректная ссылка приглашения.")
         return
 
-    callback_data = f"acc_inv:{token}"
-    if len(callback_data.encode("utf-8")) > 64:
+    callback_data = f"{ACCEPT_INVITE_CALLBACK_PREFIX}{token}"
+    if len(callback_data.encode("utf-8")) > TELEGRAM_CALLBACK_DATA_MAX_BYTES:
         await message.answer("Некорректный формат токена приглашения.")
         return
 
@@ -100,7 +135,7 @@ async def start_with_invite(message: Message) -> None:
     )
 
 
-@router.callback_query(F.data.startswith("acc_inv:"))
+@router.callback_query(F.data.startswith(ACCEPT_INVITE_CALLBACK_PREFIX))
 async def on_accept_invite(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data:
         return
@@ -112,23 +147,18 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
         return
 
     respondent_name = _format_user_name(callback)
-
-    try:
-        resp = await _post_api_with_retry(
-            "/api/contacts/invites/accept",
-            {
-                "token": token,
-                "respondent_telegram_id": int(callback.from_user.id),
-                "respondent_name": respondent_name,
-            },
-        )
-    except httpx.HTTPError as exc:
-        logger.warning("Failed to accept invite via API: %s", type(exc).__name__)
-        await callback.answer("Ошибка сети", show_alert=True)
-        if callback.message:
-            await callback.message.answer(
-                "Не удалось отправить данные из-за ошибки связи с сервером. Попробуйте ещё раз."
-            )
+    resp = await _call_api_or_notify_network_error(
+        callback=callback,
+        path=INVITE_ACCEPT_API_PATH,
+        payload={
+            "token": token,
+            "respondent_telegram_id": int(callback.from_user.id),
+            "respondent_name": respondent_name,
+        },
+        alert_network_error="Ошибка сети",
+        log_context="Failed to accept invite via API",
+    )
+    if resp is None:
         return
 
     if resp.status_code in (200, 201):
@@ -150,7 +180,7 @@ async def on_accept_invite(callback: CallbackQuery) -> None:
             )
 
 
-@router.callback_query(F.data.startswith("save_c:"))
+@router.callback_query(F.data.startswith(SAVE_CONTACT_CALLBACK_PREFIX))
 async def on_save_contact_clicked(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data or not callback.message or not callback.message.text:
         return
@@ -174,21 +204,18 @@ async def on_save_contact_clicked(callback: CallbackQuery) -> None:
     name_match = re.search(r"^Имя:\s*(.+)$", callback.message.text, flags=re.MULTILINE)
     display_name = name_match.group(1).strip() if name_match else f"TG {recipient_id}"
 
-    try:
-        resp = await _post_api_with_retry(
-            "/api/contacts/invites/save",
-            {
-                "owner_telegram_id": owner_id,
-                "recipient_telegram_id": recipient_id,
-                "display_name": display_name,
-            },
-        )
-    except httpx.HTTPError as exc:
-        logger.warning("Failed to save contact via API: %s", type(exc).__name__)
-        await callback.answer("Ошибка сохранения", show_alert=True)
-        await callback.message.answer(
-            "Не удалось сохранить контакт из-за ошибки связи с сервером. Попробуйте ещё раз."
-        )
+    resp = await _call_api_or_notify_network_error(
+        callback=callback,
+        path=INVITE_SAVE_API_PATH,
+        payload={
+            "owner_telegram_id": owner_id,
+            "recipient_telegram_id": recipient_id,
+            "display_name": display_name,
+        },
+        alert_network_error="Ошибка сохранения",
+        log_context="Failed to save contact via API",
+    )
+    if resp is None:
         return
 
     if resp.status_code not in (200, 201):

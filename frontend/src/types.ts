@@ -1,6 +1,8 @@
+import { DEFAULT_API_BASE_URL } from "./config/api";
+
 export const API_URL: string =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
-  "https://pillscheduler.onrender.com";
+  DEFAULT_API_BASE_URL;
 
 export type ReminderStatus =
   | "waiting"

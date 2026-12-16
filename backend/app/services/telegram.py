@@ -1,38 +1,38 @@
-from datetime import datetime, timezone
 import logging
 import os
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
+from app.config import (
+    DEFAULT_WEBAPP_URL,
+    STATUS_LABELS,
+    TELEGRAM_SEND_TIMEOUT_SECONDS,
+)
 from app.models import ReminderBranchModel, ReminderModel
-from app.security import normalize_dt
+from app.utils.dates import format_local_date, format_local_datetime
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TIMEZONE = "Asia/Almaty"
-
-STATUS_LABELS: dict[str, str] = {
-    "waiting": "Ожидает отметки",
-    "answered": "Выполнено",
-    "expired": "Просрочено",
-    "cancelled": "Остановлено",
-}
-
-
-def _resolve_local_timezone() -> ZoneInfo:
-    raw_tz = (os.getenv("LOCAL_TIMEZONE") or os.getenv("APP_TIMEZONE") or DEFAULT_TIMEZONE).strip()
-    try:
-        return ZoneInfo(raw_tz)
-    except ZoneInfoNotFoundError:
-        return ZoneInfo(DEFAULT_TIMEZONE)
+_NO_PERMISSION_MARKERS = (
+    "initiate conversation",
+    "blocked by the user",
+    "bot was blocked",
+    "chat not found",
+    "user is deactivated",
+)
 
 
-def _format_local_datetime(dt: datetime) -> str:
-    aware_utc = normalize_dt(dt).astimezone(timezone.utc)
-    local_dt = aware_utc.astimezone(_resolve_local_timezone())
-    return local_dt.strftime("%d.%m.%Y %H:%M")
+def resolve_webapp_url() -> str:
+    raw = (os.getenv("WEBAPP_URL") or DEFAULT_WEBAPP_URL).strip()
+    return raw.rstrip("/")
+
+
+def is_no_permission_error(err_desc: str | None) -> bool:
+    if not err_desc:
+        return False
+    lowered = err_desc.lower()
+    return any(marker in lowered for marker in _NO_PERMISSION_MARKERS)
 
 
 def _resolve_branch(r: ReminderModel) -> ReminderBranchModel | None:
@@ -70,7 +70,7 @@ async def send_telegram_message_with_reason(
 
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with httpx.AsyncClient(timeout=TELEGRAM_SEND_TIMEOUT_SECONDS) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code == 200:
                 return True, None
@@ -107,6 +107,76 @@ async def send_telegram_message(
     return ok
 
 
+async def send_reminder_prompt(reminder: ReminderModel) -> tuple[bool, str | None]:
+    kind = getattr(reminder, "kind", "reminder")
+    repeat_mode = getattr(reminder, "repeat_mode", "once")
+    repeat_until = getattr(reminder, "repeat_until", None)
+
+    period_line = ""
+    if repeat_until is not None:
+        period_line = f"\nПовторять до {format_local_date(repeat_until)} включительно"
+
+    if kind == "schedule":
+        freq_text = "ежедневно" if repeat_mode == "daily" else "разово"
+        text = (
+            f"График приёма ({freq_text}): {reminder.title}\n"
+            f"Время: {format_local_datetime(reminder.remind_at or reminder.deadline_at)}"
+            f"{period_line}\n"
+            f"Подтверждение действия не требуется — только просмотр."
+        )
+        reply_markup: dict[str, Any] | None = None
+    else:
+        webapp_url = resolve_webapp_url()
+        sep = "&" if "?" in webapp_url else "?"
+        target_url = f"{webapp_url}{sep}reminder_id={reminder.id}"
+
+        reply_markup = {
+            "inline_keyboard": [
+                [{"text": "Открыть", "web_app": {"url": target_url}}]
+            ]
+        }
+        deadline_str = format_local_datetime(reminder.deadline_at)
+        text = (
+            f"Напоминание: {reminder.title}\n"
+            f"Отметьте выполнение до {deadline_str}{period_line}"
+        )
+
+    return await send_telegram_message_with_reason(
+        chat_id=reminder.recipient_telegram_id,
+        text=text,
+        reply_markup=reply_markup,
+    )
+
+
+async def notify_owner_delivery_failed(
+    reminder: ReminderModel, err_desc: str | None
+) -> None:
+    if is_no_permission_error(err_desc):
+        reason = (
+            "у получателя нет открытого диалога с ботом (/start) "
+            "или бот заблокирован/не найден"
+        )
+    else:
+        reason = f"ошибка доставки Telegram ({err_desc or 'неизвестная ошибка'})"
+
+    msg = (
+        f"⚠️ Не удалось отправить «{reminder.title}» "
+        f"получателю {reminder.recipient_name} (ID: {reminder.recipient_telegram_id}).\n"
+        f"Причина: {reason}."
+    )
+    await send_telegram_message(reminder.owner_telegram_id, msg)
+
+
+async def notify_owner_expired(reminder: ReminderModel) -> None:
+    deadline_str = format_local_datetime(reminder.deadline_at)
+    msg = (
+        f"⏰ Дедлайн прошёл — задание не выполнено: «{reminder.title}»\n"
+        f"Получатель: {reminder.recipient_name} ({reminder.recipient_telegram_id})\n"
+        f"Дедлайн был: {deadline_str}"
+    )
+    await send_telegram_message(reminder.owner_telegram_id, msg)
+
+
 def format_owner_report(
     r: ReminderModel,
     complaints: str | None = None,
@@ -128,7 +198,7 @@ def format_owner_report(
     if complaints and complaints.strip():
         lines.append(f"Жалобы: {complaints.strip()}")
     if r.answered_at is not None:
-        lines.append(f"Ответ получен: {_format_local_datetime(r.answered_at)}")
+        lines.append(f"Ответ получен: {format_local_datetime(r.answered_at)}")
     if kind != "schedule":
-        lines.append(f"Дедлайн: {_format_local_datetime(r.deadline_at)}")
+        lines.append(f"Дедлайн: {format_local_datetime(r.deadline_at)}")
     return "\n".join(lines)

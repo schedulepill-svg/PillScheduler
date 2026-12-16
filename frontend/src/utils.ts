@@ -1,6 +1,5 @@
+import { ALMATY_TIMEZONE } from "./config/timezone";
 import type { BranchDraft } from "./types";
-
-const ALMATY_TIMEZONE = "Asia/Almaty";
 
 export function toDatetimeLocalValue(date: Date): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
